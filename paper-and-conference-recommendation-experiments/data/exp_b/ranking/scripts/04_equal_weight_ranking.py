@@ -135,6 +135,11 @@ def main():
         valid_pairs[q_vec_idx] = False
         eligible_indices = np.flatnonzero(valid_pairs)
         scores = numerator[eligible_indices] / denominator[eligible_indices]
+        if args.top_k == 0:
+            # Pairs without a shared facet sort below all cosine scores.
+            missing_indices = np.flatnonzero((denominator == 0) & (np.arange(N) != q_vec_idx))
+            eligible_indices = np.concatenate((eligible_indices, missing_indices))
+            scores = np.concatenate((scores, np.full(len(missing_indices), -2.0)))
         order = np.argsort(-scores, kind="stable")
         if args.top_k > 0:
             order = order[:args.top_k]

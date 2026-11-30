@@ -7,8 +7,9 @@ import json
 import random
 from urllib.request import Request, urlopen
 
-from run_dev_test import CONFIG, ROOT, RANKING, OUTPUT, load_module, read_rows, write_json
+from run_dev_test import CONFIG, ROOT, RANKING, load_module, read_rows, write_json
 
+OUTPUT = ROOT / json.loads(CONFIG.read_text(encoding="utf-8"))["paths"]["dev_test_reports"]
 MODEL = "qwen3:4b"
 METHODS = ("fulltext", "equal_weight", "weighted")
 DEPTH = 10

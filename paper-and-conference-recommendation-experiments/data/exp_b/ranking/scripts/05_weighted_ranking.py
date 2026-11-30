@@ -45,6 +45,42 @@ def resolve_path(p_str):
     p = Path(p_str)
     return p if p.is_absolute() else PROJECT_ROOT / p
 
+def facet_components(embeddings, masks, query_index):
+    similarities = []
+    shared = []
+    for facet in FACETS:
+        mask = masks[facet] & masks[facet][query_index]
+        shared.append(mask)
+        if masks[facet][query_index]:
+            scores = embeddings[facet] @ embeddings[facet][query_index]
+            similarities.append(np.where(mask, scores, np.float32(0)))
+        else:
+            similarities.append(np.zeros(len(mask), dtype=np.float32))
+    return similarities, shared
+
+
+def rank_weighted(similarities, shared, query_index, weights, top_k, *, include_unscored=False):
+    size = len(shared[0])
+    numerator = np.zeros(size, dtype=np.float32)
+    denominator = np.zeros(size, dtype=np.float32)
+    for facet, scores, mask in zip(FACETS, similarities, shared):
+        weight = np.float32(weights.get(facet, 0.2))
+        numerator += weight * scores
+        denominator += weight * mask
+    valid = denominator > 0
+    valid[query_index] = False
+    indices = np.flatnonzero(valid)
+    scores = numerator[indices] / denominator[indices]
+    if top_k == 0 or include_unscored:
+        missing = np.flatnonzero((denominator == 0) & (np.arange(size) != query_index))
+        indices = np.concatenate((indices, missing))
+        scores = np.concatenate((scores, np.full(len(missing), -2.0)))
+    order = np.argsort(-scores, kind="stable")
+    if top_k > 0:
+        order = order[:top_k]
+    return indices[order], scores[order]
+
+
 def main():
     parser = argparse.ArgumentParser(description="Method 3: Weighted Facet Ranking")
     parser.add_argument("--top-k", type=int, default=100, help="Số lượng ứng viên lưu lại cho mỗi query (mặc định: 100)")
@@ -73,7 +109,6 @@ def main():
     with open(ids_file, "r", encoding="utf-8") as f:
         paper_ids = json.load(f)
     id_to_idx = {pid: i for i, pid in enumerate(paper_ids)}
-    N = len(paper_ids)
 
     print("--> Đang nạp Embeddings và Masks của 5 khía cạnh...")
     facet_embs = {}
@@ -113,45 +148,21 @@ def main():
 
     ranked_records = []
 
-    for q_idx, q_id in enumerate(query_list):
+    for q_id in query_list:
         if q_id not in id_to_idx:
             continue
 
         q_vec_idx = id_to_idx[q_id]
 
-        numerator = np.zeros(N, dtype=np.float32)
-        denominator = np.zeros(N, dtype=np.float32)
-
-        for f in FACETS:
-            w_f = float(weights_cfg.get(f, 0.2))
-
-            # Nếu Query thiếu facet này -> Bỏ qua
-            if not facet_masks[f][q_vec_idx]:
-                continue
-
-            q_f_vec = facet_embs[f][q_vec_idx]
-            f_sims = np.dot(facet_embs[f], q_f_vec)
-
-            c_has_facet = facet_masks[f]
-
-            numerator += np.where(c_has_facet, w_f * f_sims, 0.0)
-            denominator += np.where(c_has_facet, w_f, 0.0)
-
-        valid_pairs = denominator > 0
-        valid_pairs[q_vec_idx] = False
-        eligible_indices = np.flatnonzero(valid_pairs)
-        scores = numerator[eligible_indices] / denominator[eligible_indices]
-        order = np.argsort(-scores, kind="stable")
-        if args.top_k > 0:
-            order = order[:args.top_k]
+        similarities, shared = facet_components(facet_embs, facet_masks, q_vec_idx)
+        indices, scores = rank_weighted(similarities, shared, q_vec_idx, weights_cfg, args.top_k)
 
         candidates_ranked = []
-        for rank, position in enumerate(order, start=1):
-            c_idx = eligible_indices[position]
+        for rank, (c_idx, score) in enumerate(zip(indices, scores), start=1):
             candidates_ranked.append({
                 "candidate_id": paper_ids[c_idx],
                 "rank": rank,
-                "score": float(scores[position])
+                "score": float(score)
             })
 
         ranked_records.append({
