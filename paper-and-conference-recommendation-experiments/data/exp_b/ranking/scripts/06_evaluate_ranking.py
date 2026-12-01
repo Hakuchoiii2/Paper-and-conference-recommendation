@@ -148,9 +148,52 @@ def evaluate_method_for_split(ranked_records_by_qid, qrels_by_qid, query_ids, re
 
     return avg_metrics
 
+
+def load_consensus_qrels(path, expected_query_ids):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    evaluations = data.get("evaluations")
+    if not isinstance(evaluations, list):
+        raise ValueError(f"Consensus file must contain an evaluations list: {path}")
+
+    qrels_by_qid = defaultdict(dict)
+    for evaluation in evaluations:
+        query = evaluation.get("query", {})
+        query_id = query.get("id")
+        candidates = evaluation.get("candidates")
+        if not isinstance(query_id, str) or not isinstance(candidates, list):
+            raise ValueError("Each consensus evaluation must contain query.id and candidates")
+        if query_id in qrels_by_qid:
+            raise ValueError(f"Duplicate consensus query ID: {query_id}")
+        if len(candidates) != 100:
+            raise ValueError(f"{query_id}: expected 100 consensus candidates, got {len(candidates)}")
+
+        for candidate in candidates:
+            candidate_id = candidate.get("candidate_id")
+            grade = candidate.get("final_grade")
+            if not isinstance(candidate_id, str) or type(grade) is not int or grade not in range(4):
+                raise ValueError(f"Invalid candidate ID or final_grade for query {query_id}")
+            if candidate_id == query_id or candidate_id in qrels_by_qid[query_id]:
+                raise ValueError(f"Self-match or duplicate candidate in consensus for query {query_id}")
+            qrels_by_qid[query_id][candidate_id] = grade
+
+    actual_query_ids = set(qrels_by_qid)
+    expected_query_ids = set(expected_query_ids)
+    if actual_query_ids != expected_query_ids:
+        missing = sorted(expected_query_ids - actual_query_ids)
+        extra = sorted(actual_query_ids - expected_query_ids)
+        raise ValueError(
+            f"Consensus query IDs do not match DEV/TEST split; missing={missing}, extra={extra}"
+        )
+    return qrels_by_qid
+
+
 def main():
     parser = argparse.ArgumentParser(description="Bước 6: Đánh giá xếp hạng Ranking với Human Qrels")
     parser.add_argument("--threshold", type=int, default=2, help="Ngưỡng grade coi là relevant (mặc định: 2 - có liên quan đáng kể)")
+    parser.add_argument(
+        "--consensus-ground-truth",
+        help="Evaluate against the reviewed consensus JSON instead of configured human qrels",
+    )
     args = parser.parse_args()
 
     config = load_config()
@@ -159,23 +202,6 @@ def main():
     print("="*75)
     print("BƯỚC 6: ĐÁNH GIÁ CHẤT LƯỢNG RANKING BẰNG HUMAN QRELS (IR METRICS)")
     print("="*75)
-
-    # Tải Human Qrels
-    qrels_path = resolve_path(paths.get("human_qrels", "ranking/input/human_qrels.jsonl"))
-    if not qrels_path.exists():
-        qrels_path = RANKING_DIR / "input" / "human_qrels.template.jsonl"
-        print(f"[*] Chưa có human_qrels.jsonl chính thức, đang dùng template {qrels_path.name} để kiểm tra quy trình.")
-
-    qrels_by_qid = defaultdict(dict)
-    if qrels_path.exists():
-        with open(qrels_path, "r", encoding="utf-8") as f:
-            for line in f:
-                r = json.loads(line)
-                qrels_by_qid[r["query_id"]][r["candidate_id"]] = int(r["grade"])
-        print(f"[+] Đã nạp nhãn Human Qrels: {len(qrels_by_qid)} queries có đánh giá.")
-    else:
-        print("[!] Không tìm thấy file Human Qrels để đánh giá.")
-        return
 
     # Tải Query Split
     split_path = resolve_path(paths.get("query_split", "ranking/input/query_split.json"))
@@ -189,6 +215,34 @@ def main():
             dev_queries = split_data.get("dev", [])
             test_queries = split_data.get("test", [])
 
+    if args.consensus_ground_truth:
+        consensus_path = resolve_path(args.consensus_ground_truth)
+        if not consensus_path.exists():
+            raise FileNotFoundError(f"Consensus ground truth not found: {consensus_path}")
+        qrels_by_qid = load_consensus_qrels(consensus_path, dev_queries + test_queries)
+        ground_truth_source = str(consensus_path)
+        print(
+            f"[+] Loaded reviewed consensus: {len(qrels_by_qid)} queries, "
+            f"{sum(map(len, qrels_by_qid.values()))} judged pairs from {consensus_path}"
+        )
+    else:
+        qrels_path = resolve_path(paths.get("human_qrels", "ranking/input/human_qrels.jsonl"))
+        if not qrels_path.exists():
+            qrels_path = RANKING_DIR / "input" / "human_qrels.template.jsonl"
+            print(f"[*] Chưa có human_qrels.jsonl chính thức, đang dùng template {qrels_path.name} để kiểm tra quy trình.")
+
+        qrels_by_qid = defaultdict(dict)
+        if qrels_path.exists():
+            with open(qrels_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    r = json.loads(line)
+                    qrels_by_qid[r["query_id"]][r["candidate_id"]] = int(r["grade"])
+            print(f"[+] Đã nạp nhãn Human Qrels: {len(qrels_by_qid)} queries có đánh giá.")
+        else:
+            print("[!] Không tìm thấy file Human Qrels để đánh giá.")
+            return
+        ground_truth_source = str(qrels_path)
+
     # Danh sách 3 phương pháp cần đánh giá
     methods = [
         ("Method 1: Full-text Embedding", resolve_path(paths.get("output_fulltext", "ranking/output/fulltext_ranking.jsonl"))),
@@ -201,7 +255,9 @@ def main():
             "primary_metric": "nDCG@10",
             "binary_relevance_threshold": args.threshold,
             "dev_queries_count": len(dev_queries),
-            "test_queries_count": len(test_queries)
+            "test_queries_count": len(test_queries),
+            "ground_truth_source": ground_truth_source,
+            "judged_pairs": sum(map(len, qrels_by_qid.values()))
         },
         "dev_results": {},
         "test_results": {}
@@ -211,6 +267,8 @@ def main():
 
     for method_name, file_path in methods:
         if not file_path.exists():
+            if args.consensus_ground_truth:
+                raise FileNotFoundError(f"Missing ranking output for {method_name}: {file_path}")
             print(f"[!] Chưa có kết quả của {method_name} tại {file_path.name}")
             continue
 
@@ -220,6 +278,14 @@ def main():
             for line in f:
                 r = json.loads(line)
                 ranked_by_qid[r["query_id"]] = r["ranking"]
+
+        if args.consensus_ground_truth and set(ranked_by_qid) != set(dev_queries + test_queries):
+            missing = sorted(set(dev_queries + test_queries) - set(ranked_by_qid))
+            extra = sorted(set(ranked_by_qid) - set(dev_queries + test_queries))
+            raise ValueError(
+                f"{method_name} must contain rankings for all DEV/TEST queries; "
+                f"missing={missing}, extra={extra}. Run ranking with --split all."
+            )
 
         dev_metrics = evaluate_method_for_split(ranked_by_qid, qrels_by_qid, dev_queries, rel_threshold=args.threshold)
         test_metrics = evaluate_method_for_split(ranked_by_qid, qrels_by_qid, test_queries, rel_threshold=args.threshold)
