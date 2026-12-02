@@ -516,10 +516,10 @@ export function InputPage() {
               </div>
 
               {/* Cột 2: Embedding */}
-              <div className="flex flex-col justify-between space-y-1.5">
+              <div className="flex flex-col space-y-1.5">
                 <label
                   htmlFor="embedding-select"
-                  className="h-5 flex items-center text-xs font-bold uppercase tracking-wider text-slate-600 truncate"
+                  className="h-5 flex items-center text-xs font-bold uppercase tracking-wider text-slate-600"
                 >
                   2. Embedding (Scorer)
                 </label>
@@ -534,16 +534,16 @@ export function InputPage() {
                   <option value="bert-base">BERT-base-uncased (768d)</option>
                 </select>
 
-                <div className="h-5 flex items-center text-[11px] text-slate-500 truncate">
+                <div className="min-h-5 text-[11px] leading-snug text-slate-500">
                   {selectedEmbedding === 'bert-base'
-                    ? 'Dense vector 768 chiều (google-bert/bert-base-uncased)'
+                    ? 'Dense vector 768d (google-bert/bert-base-uncased)'
                     : 'So khớp từ vựng nhanh tức thì'}
                 </div>
               </div>
 
               {/* Cột 3: Chế độ thực thi */}
-              <div className="flex flex-col justify-between space-y-1.5">
-                <span className="h-5 flex items-center text-xs font-bold uppercase tracking-wider text-slate-600 truncate">
+              <div className="flex flex-col space-y-1.5">
+                <span className="h-5 flex items-center text-xs font-bold uppercase tracking-wider text-slate-600">
                   3. Chế độ thực thi
                 </span>
 
@@ -572,7 +572,7 @@ export function InputPage() {
                   </button>
                 </div>
 
-                <div className="h-5 flex items-center text-[11px] text-slate-500 truncate">
+                <div className="min-h-5 text-[11px] leading-snug text-slate-500">
                   {runMode === 'precomputed'
                     ? 'Dùng kết quả LLM thật đã tính trước'
                     : 'Chạy trích xuất & xếp hạng mới'}
@@ -583,10 +583,10 @@ export function InputPage() {
             {/* Hàng 2: Chọn Phương pháp gợi ý cho Bài báo & Hội nghị */}
             <div className="grid grid-cols-1 gap-3.5 border-t border-slate-200/80 pt-3.5 md:grid-cols-2">
               {/* Cột 4: Phương pháp gợi ý Bài báo */}
-              <div className="flex flex-col justify-between space-y-1.5">
+              <div className="flex flex-col space-y-1.5">
                 <label
                   htmlFor="paper-method-select"
-                  className="h-5 flex items-center text-xs font-bold uppercase tracking-wider text-slate-600 truncate"
+                  className="h-5 flex items-center text-xs font-bold uppercase tracking-wider text-slate-600"
                 >
                   4. Phương pháp gợi ý Bài báo
                 </label>
@@ -602,20 +602,20 @@ export function InputPage() {
                   <option value="weighted_facets">5-Facet Có trọng số (Weighted)</option>
                 </select>
 
-                <div className="h-5 flex items-center text-[11px] text-slate-500 truncate">
+                <div className="min-h-5 text-[11px] leading-snug text-slate-500">
                   {paperMethod === 'whole_text'
                     ? 'So sánh trực tiếp toàn văn Title + Abstract'
                     : paperMethod === 'equal_facets'
-                      ? 'Trích 5 facet, chia đều trọng số 0.2 mỗi facet'
-                      : 'Exp B Grid-Search: Problem 0.45, Dataset 0.25, Task 0.20, Method/Contrib 0.05'}
+                      ? 'Problem 0.20 · Task 0.20 · Method 0.20 · Dataset 0.20 · Contribution 0.20'
+                      : 'Problem 0.45 · Task 0.20 · Method 0.05 · Dataset 0.25 · Contribution 0.05'}
                 </div>
               </div>
 
               {/* Cột 5: Phương pháp gợi ý Hội nghị */}
-              <div className="flex flex-col justify-between space-y-1.5">
+              <div className="flex flex-col space-y-1.5">
                 <label
                   htmlFor="conf-method-select"
-                  className="h-5 flex items-center text-xs font-bold uppercase tracking-wider text-slate-600 truncate"
+                  className="h-5 flex items-center text-xs font-bold uppercase tracking-wider text-slate-600"
                 >
                   5. Phương pháp gợi ý Hội nghị
                 </label>
@@ -631,7 +631,7 @@ export function InputPage() {
                   <option value="gated_knn">Gated 5-Facet k-NN (Cổng Problem)</option>
                 </select>
 
-                <div className="h-5 flex items-center text-[11px] text-slate-500 truncate">
+                <div className="min-h-5 text-[11px] leading-snug text-slate-500">
                   {confMethod === 'whole_text_knn'
                     ? 'Top-10 láng giềng toàn văn từ 602 bài Train bỏ phiếu'
                     : confMethod === 'flat_facet_knn'

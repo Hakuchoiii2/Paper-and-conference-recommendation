@@ -49,19 +49,19 @@ export function SystemProvider({ children }: { children: React.ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [exploreEmbedding, setExploreEmbeddingState] = useState<ExploreEmbeddingModel>(() => {
     const saved = localStorage.getItem('facetrec_explore_embedding');
-    return saved === 'tfidf' || saved === 'bert-base' ? saved : 'bert-base';
+    return saved === 'tfidf' || saved === 'bert-base' ? saved : 'tfidf';
   });
   const [explorePaperMethod, setExplorePaperMethodState] = useState<PaperRankingMethod>(() => {
     const saved = localStorage.getItem('facetrec_explore_paper_method');
     return saved === 'whole_text' || saved === 'equal_facets' || saved === 'weighted_facets'
       ? saved
-      : 'weighted_facets';
+      : 'whole_text';
   });
   const [exploreConfMethod, setExploreConfMethodState] = useState<ConferenceRankingMethod>(() => {
     const saved = localStorage.getItem('facetrec_explore_conf_method');
     return saved === 'whole_text_knn' || saved === 'flat_facet_knn' || saved === 'gated_knn'
       ? saved
-      : 'gated_knn';
+      : 'whole_text_knn';
   });
 
   const setExploreEmbedding = useCallback((emb: ExploreEmbeddingModel) => {

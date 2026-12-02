@@ -1466,9 +1466,9 @@ class DemoBackendService:
         calc_total = (weighted_sum / weight_denom) if weight_denom > 0.0 else 0.0
         total = rec.total_score if rec else round(calc_total, 4)
         formula_map = {
-            "whole_text": "Toàn văn (Full-Text — chuẩn Exp B): Cosine similarity trực tiếp trên Title + Abstract.",
-            "equal_facets": "Equal-Weight 5-Facet (chuẩn Exp B): Trung bình cosine trên các facet cùng có mặt (mỗi facet 0.20).",
-            "weighted_facets": "Weighted 5-Facet Grid-Search (chuẩn Exp B): Tổng có trọng số chuẩn hóa theo facet chung (problem 0.45, dataset 0.25, task 0.20, method 0.05, contribution 0.05).",
+            "whole_text": "Toàn văn (Full-Text): Cosine similarity trực tiếp trên Title + Abstract.",
+            "equal_facets": "5-Facet Trọng số đều: Trung bình cosine trên các facet cùng có mặt (0.20 × 5).",
+            "weighted_facets": "5-Facet Có trọng số: Tổng có trọng số chuẩn hóa theo facet chung (Problem 0.45, Task 0.20, Method 0.05, Dataset 0.25, Contribution 0.05).",
         }
         return PaperExplanationResponse(
             analysis_id=analysis_id,

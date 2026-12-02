@@ -456,8 +456,8 @@ export function ExplorePage() {
                 onChange={(e) => setExploreEmbedding(e.target.value as 'bert-base' | 'tfidf')}
                 className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 shadow-2xs focus:border-blue-500 focus:outline-none"
               >
+                <option value="tfidf">TF-IDF Cosine (Mặc định)</option>
                 <option value="bert-base">BERT-base-uncased (768d)</option>
-                <option value="tfidf">TF-IDF Cosine (Baseline nhẹ)</option>
               </select>
             </div>
 
@@ -474,9 +474,9 @@ export function ExplorePage() {
                 }
                 className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 shadow-2xs focus:border-blue-500 focus:outline-none"
               >
-                <option value="weighted_facets">Weighted 5-Facet (0.45/0.2/0.05/0.25/0.05)</option>
+                <option value="whole_text">Whole-Text (Toàn văn — Mặc định)</option>
                 <option value="equal_facets">Equal 5-Facet (Trọng số đều 0.2)</option>
-                <option value="whole_text">Whole-Text (So sánh toàn văn)</option>
+                <option value="weighted_facets">Weighted 5-Facet (0.45/0.2/0.05/0.25/0.05)</option>
               </select>
             </div>
           </div>
