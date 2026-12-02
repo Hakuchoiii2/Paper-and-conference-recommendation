@@ -607,7 +607,7 @@ export function InputPage() {
                     ? 'So sánh trực tiếp toàn văn Title + Abstract'
                     : paperMethod === 'equal_facets'
                       ? 'Trích 5 facet, chia đều trọng số 0.2 mỗi facet'
-                      : 'Ưu tiên Problem 0.4, Task/Method 0.2, Dataset/Contrib 0.1'}
+                      : 'Exp B Grid-Search: Problem 0.45, Dataset 0.25, Task 0.20, Method/Contrib 0.05'}
                 </div>
               </div>
 

@@ -474,7 +474,7 @@ export function ExplorePage() {
                 }
                 className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 shadow-2xs focus:border-blue-500 focus:outline-none"
               >
-                <option value="weighted_facets">Weighted 5-Facet (0.4/0.2/0.2/0.1/0.1)</option>
+                <option value="weighted_facets">Weighted 5-Facet (0.45/0.2/0.05/0.25/0.05)</option>
                 <option value="equal_facets">Equal 5-Facet (Trọng số đều 0.2)</option>
                 <option value="whole_text">Whole-Text (So sánh toàn văn)</option>
               </select>

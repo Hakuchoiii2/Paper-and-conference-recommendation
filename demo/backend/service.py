@@ -51,13 +51,13 @@ from schemas import (
 FACETS: List[FacetKey] = ["problem", "task", "method", "dataset", "contribution"]
 FIELDS: List[str] = ["whole_text", *FACETS]
 
-# Chuẩn Exp B (configs/exp_b.json)
+# Chuẩn Exp B Grid-Search (data/exp_b/ranking/reports/bert_base_uncased/consensus_dev_test/grid_search/locked_weights.json)
 FIXED_WEIGHTS: Dict[FacetKey, float] = {
-    "problem": 0.40,
+    "problem": 0.45,
     "task": 0.20,
-    "method": 0.20,
-    "dataset": 0.10,
-    "contribution": 0.10,
+    "method": 0.05,
+    "dataset": 0.25,
+    "contribution": 0.05,
 }
 
 # Chuẩn Gated 5-Facet k-NN (configs/conference_recommendation/config.json)
@@ -242,9 +242,11 @@ class DemoBackendService:
         self.conf_rankings_cache: Dict[str, List[ConferenceRecommendationItem]] = {}
         self.conf_voting_neighbors: Dict[str, Dict[str, List[Tuple[float, Dict]]]] = {}
 
-        # Sparse TF-IDF precomputed vectors (6 fields)
+        # Sparse TF-IDF precomputed vectors (6 fields, per-field IDF matching Exp B)
         self.idf: Dict[str, float] = {}
         self.default_idf: float = 1.0
+        self.field_idf: Dict[str, Dict[str, float]] = {}
+        self.field_default_idf: Dict[str, float] = {}
         self.corpus_tfidf: Dict[str, List[Dict[str, float]]] = {}
         self.conf_train_tfidf: Dict[str, List[Dict[str, float]]] = {}
 
@@ -412,51 +414,73 @@ class DemoBackendService:
         self._build_tfidf_indices()
 
     def _build_tfidf_indices(self) -> None:
-        df: Counter = Counter()
-        total_docs = 0
-
-        # Compute shared IDF over corpus whole_text + 5 facet docs (matches Exp B)
+        # Compute separate per-field vocabulary & IDF (matches Exp B run_dev_test.py:
+        # whole_text has its own corpus IDF, and each facet has its own corpus IDF).
+        field_docs: Dict[str, List[str]] = {field: [] for field in FIELDS}
         for pid in self.corpus_pids:
             p = self.papers[pid]
-            docs = [f"{p.title} {p.abstract}"]
+            field_docs["whole_text"].append(f"{p.title} {p.abstract}")
             f_map = self.paper_facets.get(pid, {})
             for f_key in FACETS:
-                txt = " ".join(f_map.get(f_key, []))
-                if txt:
-                    docs.append(txt)
-            for doc in docs:
-                toks = set(tokenize(doc))
-                if toks:
-                    total_docs += 1
-                    for t in toks:
-                        df[t] += 1
+                field_docs[f_key].append(" ".join(f_map.get(f_key, [])))
 
-        self.default_idf = math.log((1 + total_docs) / 1.0) + 1.0
-        self.idf = {t: math.log((1 + total_docs) / (1 + cnt)) + 1.0 for t, cnt in df.items()}
+        self.field_idf = {}
+        self.field_default_idf = {}
+        for field in FIELDS:
+            df: Counter = Counter()
+            docs = field_docs[field]
+            total_docs = len(docs)
+            for doc in docs:
+                for t in set(tokenize(doc)):
+                    df[t] += 1
+            self.field_default_idf[field] = math.log((1 + total_docs) / 1.0) + 1.0
+            self.field_idf[field] = {
+                t: math.log((1 + total_docs) / (1 + cnt)) + 1.0 for t, cnt in df.items()
+            }
+
+        # Keep whole_text aliases for backward compatibility
+        self.idf = self.field_idf["whole_text"]
+        self.default_idf = self.field_default_idf["whole_text"]
 
         self.corpus_tfidf = {field: [] for field in FIELDS}
         for pid in self.corpus_pids:
             p = self.papers[pid]
             f_map = self.paper_facets.get(pid, {})
             self.corpus_tfidf["whole_text"].append(
-                build_tfidf_vector(f"{p.title} {p.abstract}", self.idf, self.default_idf)
+                build_tfidf_vector(
+                    f"{p.title} {p.abstract}",
+                    self.field_idf["whole_text"],
+                    self.field_default_idf["whole_text"],
+                )
             )
             for f_key in FACETS:
                 txt = " ".join(f_map.get(f_key, []))
                 self.corpus_tfidf[f_key].append(
-                    build_tfidf_vector(txt, self.idf, self.default_idf) if txt else {}
+                    build_tfidf_vector(
+                        txt, self.field_idf[f_key], self.field_default_idf[f_key]
+                    )
+                    if txt
+                    else {}
                 )
 
         self.conf_train_tfidf = {field: [] for field in FIELDS}
         for r in self.conf_train_pool:
             f_map = r.get("facets") or {}
             self.conf_train_tfidf["whole_text"].append(
-                build_tfidf_vector(f"{r.get('title', '')} {r.get('abstract', '')}", self.idf, self.default_idf)
+                build_tfidf_vector(
+                    f"{r.get('title', '')} {r.get('abstract', '')}",
+                    self.field_idf["whole_text"],
+                    self.field_default_idf["whole_text"],
+                )
             )
             for f_key in FACETS:
                 txt = " ".join(f_map.get(f_key, []))
                 self.conf_train_tfidf[f_key].append(
-                    build_tfidf_vector(txt, self.idf, self.default_idf) if txt else {}
+                    build_tfidf_vector(
+                        txt, self.field_idf[f_key], self.field_default_idf[f_key]
+                    )
+                    if txt
+                    else {}
                 )
 
     def _hydrate_precomputed_facets(
@@ -714,11 +738,15 @@ class DemoBackendService:
         conf_method: str,
     ) -> None:
         q_vecs: Dict[str, Dict[str, float]] = {
-            field: build_tfidf_vector(q_texts.get(field, ""), self.idf, self.default_idf)
+            field: build_tfidf_vector(
+                q_texts.get(field, ""),
+                self.field_idf.get(field, self.idf),
+                self.field_default_idf.get(field, self.default_idf),
+            )
             for field in FIELDS
         }
 
-        # 1. Paper Recommendation
+        # 1. Paper Recommendation (normalized by common non-empty facets, matching Exp B)
         use_whole = paper_method == "whole_text" or not has_any_facet
         weights = {f: 0.20 for f in FACETS} if paper_method == "equal_facets" else FIXED_WEIGHTS
         paper_score_unit = (
@@ -740,12 +768,20 @@ class DemoBackendService:
                 score = sparse_cosine(q_vecs["whole_text"], self.corpus_tfidf["whole_text"][i])
                 supporting = ["problem", "task", "method"]
             else:
-                score = 0.0
+                weighted_sum = 0.0
+                weight_denom = 0.0
                 facet_scores: Dict[FacetKey, float] = {}
                 for f_key in FACETS:
-                    s_f = sparse_cosine(q_vecs[f_key], self.corpus_tfidf[f_key][i])
-                    facet_scores[f_key] = s_f
-                    score += weights[f_key] * s_f
+                    qv = q_vecs[f_key]
+                    cv = self.corpus_tfidf[f_key][i]
+                    if qv and cv:
+                        s_f = sparse_cosine(qv, cv)
+                        facet_scores[f_key] = s_f
+                        weighted_sum += weights[f_key] * s_f
+                        weight_denom += weights[f_key]
+                    else:
+                        facet_scores[f_key] = 0.0
+                score = (weighted_sum / weight_denom) if weight_denom > 0.0 else 0.0
                 supporting = sorted(
                     [f for f in FACETS if facet_scores[f] > 0.0],
                     key=lambda f: -facet_scores[f],
@@ -1389,19 +1425,26 @@ class DemoBackendService:
         target_f_map = self.paper_facets.get(paper_id, {})
         meta = self.analysis_meta.get(analysis_id, {})
 
+        p_method = meta.get("paper_method", "whole_text")
+        active_weights = {f: 0.20 for f in FACETS} if p_method == "equal_facets" else FIXED_WEIGHTS
         breakdowns: List[FacetAlignmentBreakdown] = []
-        calc_total = 0.0
+        weighted_sum = 0.0
+        weight_denom = 0.0
         for f_key in FACETS:
             q_out = ana.facets[f_key]
             q_text = " ".join(c.concept for c in q_out.items)
             t_concepts_raw = target_f_map.get(f_key, [])
             t_text = " ".join(t_concepts_raw)
-            q_vec = build_tfidf_vector(q_text, self.idf, self.default_idf) if q_text else {}
-            t_vec = build_tfidf_vector(t_text, self.idf, self.default_idf) if t_text else {}
+            f_idf = self.field_idf.get(f_key, self.idf)
+            f_def = self.field_default_idf.get(f_key, self.default_idf)
+            q_vec = build_tfidf_vector(q_text, f_idf, f_def) if q_text else {}
+            t_vec = build_tfidf_vector(t_text, f_idf, f_def) if t_text else {}
             sim = sparse_cosine(q_vec, t_vec) if (q_vec and t_vec) else 0.0
-            w = FIXED_WEIGHTS[f_key]
+            w = active_weights[f_key]
+            if q_vec and t_vec:
+                weighted_sum += sim * w
+                weight_denom += w
             contrib = round(sim * w, 4)
-            calc_total += contrib
 
             target_concepts = [
                 FacetConcept(concept=c, evidences=[])
@@ -1420,15 +1463,21 @@ class DemoBackendService:
                 )
             )
 
+        calc_total = (weighted_sum / weight_denom) if weight_denom > 0.0 else 0.0
         total = rec.total_score if rec else round(calc_total, 4)
+        formula_map = {
+            "whole_text": "Toàn văn (Full-Text — chuẩn Exp B): Cosine similarity trực tiếp trên Title + Abstract.",
+            "equal_facets": "Equal-Weight 5-Facet (chuẩn Exp B): Trung bình cosine trên các facet cùng có mặt (mỗi facet 0.20).",
+            "weighted_facets": "Weighted 5-Facet Grid-Search (chuẩn Exp B): Tổng có trọng số chuẩn hóa theo facet chung (problem 0.45, dataset 0.25, task 0.20, method 0.05, contribution 0.05).",
+        }
         return PaperExplanationResponse(
             analysis_id=analysis_id,
             paper_id=paper_id,
             total_score=total,
-            score_unit=rec.score_unit if rec else "weighted_facet_tfidf_cosine (0–1)",
-            scorer_name=meta.get("paper_scorer", "exp_b_weighted_facets_tfidf"),
-            formula_description="Tổng có trọng số độ tương đồng trên 5 facet (problem 0.4, task 0.2, method 0.2, dataset 0.1, contribution 0.1).",
-            summary_explanation=f'Bài báo "{paper.title}" đạt điểm tổng {total:.3f} (thang 0–1) từ đối chiếu 5 facet thực tế.',
+            score_unit=rec.score_unit if rec else "whole_text_tfidf_cosine (0–1)",
+            scorer_name=meta.get("paper_scorer", "paper_whole_text_tfidf"),
+            formula_description=formula_map.get(p_method, formula_map["weighted_facets"]),
+            summary_explanation=f'Bài báo "{paper.title}" đạt điểm tổng {total:.3f} (thang 0–1).',
             facet_breakdowns=breakdowns,
         )
 
@@ -1455,8 +1504,10 @@ class DemoBackendService:
             q_text = " ".join(c.concept for c in q_out.items)
             profile_kws = kw_map.get(f_key, [])[:6]
             p_text = " ".join(profile_kws)
-            q_vec = build_tfidf_vector(q_text, self.idf, self.default_idf) if q_text else {}
-            p_vec = build_tfidf_vector(p_text, self.idf, self.default_idf) if p_text else {}
+            f_idf = self.field_idf.get(f_key, self.idf)
+            f_def = self.field_default_idf.get(f_key, self.default_idf)
+            q_vec = build_tfidf_vector(q_text, f_idf, f_def) if q_text else {}
+            p_vec = build_tfidf_vector(p_text, f_idf, f_def) if p_text else {}
             sim = sparse_cosine(q_vec, p_vec) if (q_vec and p_vec) else 0.0
             w = CONF_SOLUTION_WEIGHTS.get(f_key, 0.0) if f_key != "problem" else 1.0
             facet_scores.append(

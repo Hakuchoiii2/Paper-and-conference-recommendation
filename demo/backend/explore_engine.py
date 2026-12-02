@@ -33,20 +33,13 @@ from service import (
     CONF_GATE_TAU,
     CONF_KNN_K,
     CONF_SOLUTION_WEIGHTS,
+    FIXED_WEIGHTS,
     build_tfidf_vector,
     sigmoid,
 )
 
 FACETS: List[FacetKey] = ["problem", "task", "method", "dataset", "contribution"]
 FIELDS: List[str] = ["whole_text", *FACETS]
-
-FIXED_WEIGHTS: Dict[FacetKey, float] = {
-    "problem": 0.40,
-    "task": 0.20,
-    "method": 0.20,
-    "dataset": 0.10,
-    "contribution": 0.10,
-}
 
 
 def reconstruct_openalex_abstract(inverted_index: Optional[Dict[str, List[int]]]) -> str:
@@ -1052,7 +1045,9 @@ class ExploreEngine:
                     txt = "; ".join(f_dict.get(field) or [])
                 if not txt.strip():
                     continue
-                vec = build_tfidf_vector(txt, self.service.idf, self.service.default_idf)
+                f_idf = self.service.field_idf.get(field, self.service.idf)
+                f_def = self.service.field_default_idf.get(field, self.service.default_idf)
+                vec = build_tfidf_vector(txt, f_idf, f_def)
                 if not vec:
                     continue
                 count += 1
