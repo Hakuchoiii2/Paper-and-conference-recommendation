@@ -59,9 +59,10 @@ export function SystemProvider({ children }: { children: React.ReactNode }) {
   });
   const [exploreConfMethod, setExploreConfMethodState] = useState<ConferenceRankingMethod>(() => {
     const saved = localStorage.getItem('facetrec_explore_conf_method');
-    return saved === 'whole_text_knn' || saved === 'flat_facet_knn' || saved === 'gated_knn'
-      ? saved
-      : 'whole_text_knn';
+    if (saved === 'fulltext_softmax' || saved === 'facet_first_top_m' || saved === 'adaptive_fusion') {
+      return saved;
+    }
+    return 'fulltext_softmax';
   });
 
   const setExploreEmbedding = useCallback((emb: ExploreEmbeddingModel) => {

@@ -313,14 +313,14 @@ export function ExplorePaperDetailPage() {
                     value={exploreConfMethod}
                     onChange={(e) =>
                       setExploreConfMethod(
-                        e.target.value as 'gated_knn' | 'flat_facet_knn' | 'whole_text_knn'
+                        e.target.value as 'fulltext_softmax' | 'facet_first_top_m' | 'adaptive_fusion'
                       )
                     }
                     className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none"
                   >
-                    <option value="gated_knn">Gated 5-Facet k-NN (Cổng Problem)</option>
-                    <option value="flat_facet_knn">Flat 5-Facet k-NN (Phẳng)</option>
-                    <option value="whole_text_knn">Whole-Text k-NN (Toàn văn)</option>
+                    <option value="fulltext_softmax">Full-text temp_softmax (Mặc định)</option>
+                    <option value="facet_first_top_m">Facet-First Top-m (m=3)</option>
+                    <option value="adaptive_fusion">Adaptive Fusion (β=0.3)</option>
                   </select>
                 </div>
               </div>

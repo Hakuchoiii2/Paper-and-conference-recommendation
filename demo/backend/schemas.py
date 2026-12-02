@@ -7,7 +7,15 @@ FacetKey = Literal["problem", "task", "method", "dataset", "contribution"]
 AnalysisMode = Literal["live", "precomputed"]
 AnalysisSource = Literal["live", "cache", "precomputed"]
 PaperRankingMethod = Literal["whole_text", "equal_facets", "weighted_facets"]
-ConferenceRankingMethod = Literal["whole_text_knn", "flat_facet_knn", "gated_knn"]
+ConferenceRankingMethod = Literal[
+    "fulltext_softmax",
+    "facet_first_top_m",
+    "adaptive_fusion",
+    # Backward-compatible aliases (normalized in backend)
+    "whole_text_knn",
+    "flat_facet_knn",
+    "gated_knn",
+]
 JobStatusType = Literal["queued", "running", "completed", "failed"]
 JobStage = Literal[
     "queued",
@@ -138,7 +146,7 @@ class CreateAnalysisRequest(BaseModel):
     mode: AnalysisMode = "live"
     embedding_model: Optional[str] = "tfidf"
     paper_ranking_method: PaperRankingMethod = "whole_text"
-    conference_ranking_method: ConferenceRankingMethod = "whole_text_knn"
+    conference_ranking_method: ConferenceRankingMethod = "fulltext_softmax"
     use_kb_cache: bool = False
     idempotency_key: Optional[str] = None
 
@@ -293,6 +301,7 @@ class RepresentativePaperItem(BaseModel):
     authors: Optional[List[str]] = None
     url: Optional[str] = None
     abstract: Optional[str] = None
+    similarity_score: Optional[float] = None
     supporting_facets: List[FacetKey]
     evidences: List[EvidenceSpan]
     selection_rule: str

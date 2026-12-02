@@ -70,9 +70,10 @@ export function InputPage() {
   });
   const [confMethod, setConfMethod] = useState<ConferenceRankingMethod>(() => {
     const saved = localStorage.getItem('facetrec_conf_method');
-    return saved === 'whole_text_knn' || saved === 'flat_facet_knn' || saved === 'gated_knn'
-      ? saved
-      : 'whole_text_knn';
+    if (saved === 'fulltext_softmax' || saved === 'facet_first_top_m' || saved === 'adaptive_fusion') {
+      return saved;
+    }
+    return 'fulltext_softmax';
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -210,7 +211,7 @@ export function InputPage() {
   const titleTooLong = title.length > maxTitle;
   const abstractTooLong = abstract.length > maxAbstract;
 
-  const needsFacets = !(paperMethod === 'whole_text' && confMethod === 'whole_text_knn');
+  const needsFacets = !(paperMethod === 'whole_text' && confMethod === 'fulltext_softmax');
   const isSelectedModelReady =
     !needsFacets ||
     runMode === 'precomputed' ||
@@ -626,17 +627,17 @@ export function InputPage() {
                   onChange={(e) => setConfMethod(e.target.value as ConferenceRankingMethod)}
                   className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800 shadow-2xs focus:border-blue-500 focus:outline-none"
                 >
-                  <option value="whole_text_knn">Toàn văn k-NN (Full-Text — Mặc định)</option>
-                  <option value="flat_facet_knn">5-Facet Trọng số đều k-NN (Flat 5-Facet)</option>
-                  <option value="gated_knn">Gated 5-Facet k-NN (Cổng Problem)</option>
+                  <option value="fulltext_softmax">Full-text temp_softmax (Toàn văn — Mặc định)</option>
+                  <option value="facet_first_top_m">Facet-First Top-m (5-Facet theo hội nghị)</option>
+                  <option value="adaptive_fusion">Coverage-Aware Adaptive Fusion (Toàn văn + 5-Facet)</option>
                 </select>
 
                 <div className="min-h-5 text-[11px] leading-snug text-slate-500">
-                  {confMethod === 'whole_text_knn'
-                    ? 'Top-10 láng giềng toàn văn từ 602 bài Train bỏ phiếu'
-                    : confMethod === 'flat_facet_knn'
-                      ? 'Trích 5 facet chia đều trọng số, Top-10 bỏ phiếu'
-                      : 'Cổng Problem (τ=0.45) × 4 facet giải pháp, Top-10 bỏ phiếu'}
+                  {confMethod === 'fulltext_softmax'
+                    ? 'Top-30 láng giềng toàn văn, softmax τ = 0.02 trên 602 bài Train'
+                    : confMethod === 'facet_first_top_m'
+                      ? 'Top-3 bài/hội nghị theo từng facet · Problem 0.40 · Task 0.20 · Method 0.20 · Dataset 0.10 · Contribution 0.10'
+                      : 'Dung hợp z-score Full-text (k = 30, τ = 0.02) + Facet-First Top-3 (β = 0.3) theo độ phủ facet'}
                 </div>
               </div>
             </div>

@@ -647,11 +647,12 @@ class ExploreEngine:
             top_k=req.top_k,
         )
 
-        # Compute related conferences via Gated 5-Facet k-NN on 602 Train papers
+        # Compute related conferences via Gated 5-Facet k-NN on 602 Train papers (excluding self-match)
         related_confs = self._rank_conferences_bert(
             query_vecs=vecs,
             query_masks=masks,
             top_k=5,
+            exclude_titles={title.strip().lower()},
         )
 
         profile_count = 0
@@ -693,6 +694,7 @@ class ExploreEngine:
         query_vecs: Dict[str, np.ndarray],
         query_masks: Dict[str, bool],
         top_k: int = 5,
+        exclude_titles: Optional[set[str]] = None,
     ) -> List[ExploreConferenceItem]:
         """Rank top-K conferences for the currently viewed paper using Gated 5-Facet k-NN."""
         n_train = len(self.service.conf_train_pool)
@@ -716,7 +718,11 @@ class ExploreEngine:
 
         has_any_facet = any(query_masks.get(f, False) for f in FACETS)
         neighbor_scores: List[Tuple[float, int]] = []
+        exclude_norm = exclude_titles or set()
         for i in range(n_train):
+            row_title = (self.service.conf_train_pool[i].get("title") or "").strip().lower()
+            if row_title and row_title in exclude_norm:
+                continue
             if not has_any_facet:
                 score = float(whole_sims[i])
             else:

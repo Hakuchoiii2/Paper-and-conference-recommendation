@@ -126,7 +126,7 @@ export interface AnalysisDetail {
 }
 
 export type PaperRankingMethod = 'whole_text' | 'equal_facets' | 'weighted_facets';
-export type ConferenceRankingMethod = 'whole_text_knn' | 'flat_facet_knn' | 'gated_knn';
+export type ConferenceRankingMethod = 'fulltext_softmax' | 'facet_first_top_m' | 'adaptive_fusion';
 
 export interface CreateAnalysisRequest {
   title: string;
@@ -288,6 +288,7 @@ export interface RepresentativePaperItem {
   authors?: string[] | null;
   url?: string | null;
   abstract?: string | null;
+  similarity_score?: number | null;
   supporting_facets: FacetKey[];
   evidences: EvidenceSpan[];
   selection_rule: string;
