@@ -146,6 +146,23 @@ export interface CreateAnalysisResponse {
   status: JobStatusType;
 }
 
+export interface RerankAnalysisRequest {
+  embedding_model?: 'tfidf' | 'bert-base';
+  paper_ranking_method?: PaperRankingMethod;
+  conference_ranking_method?: ConferenceRankingMethod;
+  top_k?: number;
+}
+
+export interface RerankAnalysisResponse {
+  analysis_id: string;
+  embedding_model: 'tfidf' | 'bert-base';
+  paper_ranking_method: PaperRankingMethod;
+  conference_ranking_method: ConferenceRankingMethod;
+  ranking_ms: number;
+  paper_rankings: PaperRankingResponse;
+  conference_rankings: ConferenceRankingResponse;
+}
+
 export interface JobResponse {
   job_id: string;
   job_type: 'load_model' | 'analysis';

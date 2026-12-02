@@ -157,6 +157,23 @@ class CreateAnalysisResponse(BaseModel):
     status: JobStatusType
 
 
+class RerankAnalysisRequest(BaseModel):
+    embedding_model: Optional[str] = None
+    paper_ranking_method: Optional[PaperRankingMethod] = None
+    conference_ranking_method: Optional[ConferenceRankingMethod] = None
+    top_k: int = Field(default=10, ge=1, le=50)
+
+
+class RerankAnalysisResponse(BaseModel):
+    analysis_id: str
+    embedding_model: str
+    paper_ranking_method: PaperRankingMethod
+    conference_ranking_method: ConferenceRankingMethod
+    ranking_ms: int
+    paper_rankings: "PaperRankingResponse"
+    conference_rankings: "ConferenceRankingResponse"
+
+
 class JobError(BaseModel):
     code: str
     message: str
@@ -219,6 +236,9 @@ class ConferenceRankingResponse(BaseModel):
     total_available: int
     items: List[ConferenceRecommendationItem]
     error_message: Optional[str] = None
+
+
+RerankAnalysisResponse.model_rebuild()
 
 
 class PaperDetail(BaseModel):

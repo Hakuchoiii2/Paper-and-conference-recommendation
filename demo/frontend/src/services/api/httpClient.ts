@@ -22,6 +22,8 @@ import type {
   PaperExplanationResponse,
   PaperRankingResponse,
   RepresentativePapersResponse,
+  RerankAnalysisRequest,
+  RerankAnalysisResponse,
   RuntimeStatus,
 } from '../../types/api';
 
@@ -132,6 +134,19 @@ export class HttpApiClient implements ApiClient {
 
   getAnalysis(analysisId: string): Promise<AnalysisDetail> {
     return this.request<AnalysisDetail>(`/analyses/${encodeURIComponent(analysisId)}`);
+  }
+
+  rerankAnalysis(
+    analysisId: string,
+    request: RerankAnalysisRequest
+  ): Promise<RerankAnalysisResponse> {
+    return this.request<RerankAnalysisResponse>(
+      `/analyses/${encodeURIComponent(analysisId)}/rerank`,
+      {
+        method: 'POST',
+        body: JSON.stringify(request),
+      }
+    );
   }
 
   getPaperRankings(analysisId: string, topK = 10): Promise<PaperRankingResponse> {

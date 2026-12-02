@@ -21,6 +21,8 @@ import type {
   PaperExplanationResponse,
   PaperRankingResponse,
   RepresentativePapersResponse,
+  RerankAnalysisRequest,
+  RerankAnalysisResponse,
   RuntimeStatus,
 } from '../../types/api';
 
@@ -34,6 +36,7 @@ export interface ApiClient {
   createAnalysis(request: CreateAnalysisRequest): Promise<CreateAnalysisResponse>;
   getJob(jobId: string): Promise<JobResponse>;
   getAnalysis(analysisId: string): Promise<AnalysisDetail>;
+  rerankAnalysis(analysisId: string, request: RerankAnalysisRequest): Promise<RerankAnalysisResponse>;
   getPaperRankings(analysisId: string, topK?: number): Promise<PaperRankingResponse>;
   getConferenceRankings(analysisId: string, topK?: number): Promise<ConferenceRankingResponse>;
   getPaper(paperId: string): Promise<PaperDetail>;

@@ -35,6 +35,8 @@ from schemas import (
     PaperExplanationResponse,
     PaperRankingResponse,
     RepresentativePapersResponse,
+    RerankAnalysisRequest,
+    RerankAnalysisResponse,
     RuntimeStatus,
 )
 from service import DemoBackendService
@@ -129,6 +131,19 @@ def get_analysis(analysis_id: str) -> AnalysisDetail:
             detail=f"Không tìm thấy kết quả {analysis_id} (phiên server có thể đã khởi động lại).",
         )
     return ana
+
+
+@api_v1.post("/analyses/{analysis_id}/rerank", response_model=RerankAnalysisResponse)
+def rerank_analysis(
+    analysis_id: str, req: RerankAnalysisRequest
+) -> RerankAnalysisResponse:
+    res = service.rerank_analysis(analysis_id, req)
+    if not res:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Không tìm thấy kết quả {analysis_id} (phiên server có thể đã khởi động lại).",
+        )
+    return res
 
 
 @api_v1.get("/analyses/{analysis_id}/papers", response_model=PaperRankingResponse)

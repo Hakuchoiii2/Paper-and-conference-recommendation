@@ -44,6 +44,8 @@ from schemas import (
     PaperRecommendationItem,
     RepresentativePaperItem,
     RepresentativePapersResponse,
+    RerankAnalysisRequest,
+    RerankAnalysisResponse,
     RuntimeLimits,
     RuntimeStatus,
 )
@@ -1513,6 +1515,46 @@ class DemoBackendService:
 
     def get_analysis(self, analysis_id: str) -> Optional[AnalysisDetail]:
         return self.analyses.get(analysis_id)
+
+    def rerank_analysis(
+        self, analysis_id: str, req: RerankAnalysisRequest
+    ) -> Optional[RerankAnalysisResponse]:
+        ana = self.analyses.get(analysis_id)
+        if not ana:
+            return None
+
+        meta = self.analysis_meta.get(analysis_id, {})
+        emb = req.embedding_model or meta.get("embedding", "tfidf")
+        p_method = req.paper_ranking_method or meta.get("paper_method", "whole_text")
+        c_method = normalize_conf_method(
+            req.conference_ranking_method or meta.get("conf_method", "fulltext_softmax")
+        )
+
+        t0 = time.perf_counter()
+        self._compute_rankings(
+            analysis_id,
+            embedding_model=emb,
+            paper_method=p_method,
+            conf_method=c_method,
+        )
+        ranking_ms = int((time.perf_counter() - t0) * 1000)
+        ana.timings.ranking_ms = ranking_ms
+        ana.paper_ranking_status = "completed"
+        ana.conference_ranking_status = "completed"
+
+        p_res = self.get_paper_rankings(analysis_id, req.top_k)
+        c_res = self.get_conference_rankings(analysis_id, req.top_k)
+        assert p_res is not None and c_res is not None
+        actual_emb = self.analysis_meta.get(analysis_id, {}).get("embedding", emb)
+        return RerankAnalysisResponse(
+            analysis_id=analysis_id,
+            embedding_model=actual_emb,
+            paper_ranking_method=p_method,  # type: ignore[arg-type]
+            conference_ranking_method=c_method,  # type: ignore[arg-type]
+            ranking_ms=ranking_ms,
+            paper_rankings=p_res,
+            conference_rankings=c_res,
+        )
 
     def get_paper_rankings(self, analysis_id: str, top_k: int) -> Optional[PaperRankingResponse]:
         if analysis_id not in self.analyses:
