@@ -14,7 +14,8 @@
 5. [Đánh giá Chéo 5 Raw LLMs (`Query-Side Substitution` — Bảng 3)](#5-đánh-giá-chéo-5-raw-llms-query-side-substitution--bảng-3)
 6. [Phân rã Điều kiện Giúp ích: `Facet-First`, `Intra-Discipline` vs `Cross-Discipline` & `Head/Mid/Tail`](#6-phân-rã-điều-kiện-giúp-ích-facet-first-intra-discipline-vs-cross-discipline--headmidtail)
 7. [3 Thực nghiệm Chẩn đoán Nguyên nhân Suy giảm (`BERT` vs `SPECTER2`)](#7-3-thực-nghiệm-chẩn-đoán-nguyên-nhân-suy-giảm-bert-vs-specter2)
-8. [Tổng hợp Nhân quả & Bản đồ Codebase Tái lập](#8-tổng-hợp-nhân-quả--bản-đồ-codebase-tái-lập)
+8. [Thực nghiệm Cải tiến & Kiểm chứng Phản biện (`Hybrid Router`, `Venue-Aligned`, `Shuffle-Facet`, `SPECTER2 Sig`)](#8-thực-nghiệm-cải-tiến--kiểm-chứng-phản-biện-hybrid-router-venue-aligned-shuffle-facet-specter2-sig)
+9. [Tổng hợp Nhân quả & Bản đồ Codebase Tái lập](#9-tổng-hợp-nhân-quả--bản-đồ-codebase-tái-lập)
 
 ---
 
@@ -190,7 +191,48 @@ Kho Train `602` bài cố định bằng `Qwen-8B (Raw)`, hoán đổi 5 Raw LLM
 
 ---
 
-## 8. Tổng hợp Nhân quả & Bản đồ Codebase Tái lập
+## 8. Thực nghiệm Cải tiến & Kiểm chứng Phản biện (`Hybrid Router`, `Venue-Aligned`, `Shuffle-Facet`, `SPECTER2 Sig`)
+
+*(Toàn bộ số liệu mục này được trích xuất từ [improvements_report.json](file:///F:/UIT_Document/HK5/DS300/Paper-and-conference-recommendation/paper-and-conference-recommendation-experiments/results/conference_recommendation_v2/improvements_report.json).)*
+
+### 8.1. Kiểm chứng Kiến trúc Đích: `Density- & Ambiguity-Gated Hybrid Router`
+Bộ định tuyến lai không rò rỉ nhãn (*zero-leakage inference-time routing*): chỉ kích hoạt `Adaptive Fusion` ($\beta$) khi `Full-text` dự đoán Top-3 cùng ngành **và** Top-1 thuộc hội nghị giàu dữ liệu ($N_v \ge d^*$, chọn qua 5-Fold Train CV); ngược lại giữ nguyên `Full-text`.
+
+| Encoder | Cấu hình Router (Chọn CV) | Số ca định tuyến | Hit@1 | Hit@3 | Hit@5 | MRR | W/T/L vs Full-text | Perm $p$ (MRR) |
+|---|---|---:|---:|---:|---:|---:|:---:|---:|
+| **BERT** | `Full-text` (Baseline) | 0 / 168 | 23.81% | 52.38% | 68.45% | 0.4302 | — | — |
+| **BERT** | **`Hybrid Router` ($\mathbf{w}_{\text{Exp B}}^*$, $d \ge 15, \beta=0.3$)** | 87 / 168 | 23.81% | **52.98%** | **69.64%** | **0.4339** | **19 / 143 / 6** | **0.0129** |
+| **BERT** | **`Hybrid Router` (`Venue-Aligned`, $d \ge 15, \beta=0.5$)** | 87 / 168 | 23.81% | **53.57%** | **70.24%** | 0.4333 | 20 / 139 / 9 | 0.1604 |
+| **SPECTER2** | `Full-text` (Baseline) | 0 / 168 | **29.76%** | **54.17%** | 70.24% | 0.4718 | — | — |
+| **SPECTER2** | `Hybrid Router` ($\mathbf{w}_{\text{Exp B}}^*$, $d \ge 15, \beta=0.5$) | 103 / 168 | **29.76%** | 53.57% | 70.83% | **0.4733** | 19 / 134 / 15 | 0.7499 |
+| **SPECTER2** | `Hybrid Router` (`Venue-Aligned`, $d \ge 15, \beta=0.4$) | 103 / 168 | 29.17% | 53.57% | **71.43%** | 0.4708 | 17 / 139 / 12 | 0.8517 |
+
+### 8.2. Đối chứng Trọng số Tái hiệu chỉnh (`Venue-Aligned Weights` vs `Locked w*_ExpB`)
+Khi tối ưu trọng số 5 facets trên 5-Fold Train CV cho riêng `Facet-First`, ứng viên thắng CV trên cả `BERT` (`48.50%`) và `SPECTER2` (`55.32%`) là **`equal_weight` (`0.20 × 5`)** (loại bỏ sự quá tập trung `0.40` vào `problem`):
+- **Trên `BERT`:** `Facet-First (Venue-Aligned)` tăng từ `44.64%` $\rightarrow$ **`46.43%` Hit@3** toàn cục (`55.17%` $\rightarrow$ **`59.77%` Hit@3** trên tập `Intra-Discipline` $n=87$, vượt `Full-text` `57.47%`).
+- **Trên `SPECTER2`:** `Adaptive Fusion (Venue-Aligned)` đạt **`54.76%` Hit@3** trên toàn bộ `168` bài Test (**vượt `Full-text` `54.17%`**); trên `Intra-Discipline` ($n=103$), `Facet-First (Venue-Aligned)` đạt **`59.22%` Hit@3** (`58.25%` ở $\mathbf{w}_{\text{Exp B}}^*$).
+
+### 8.3. `Shuffle-Facet Ablation` (5 seeds `42..46`) — Chứng minh Vai trò Cấu trúc Nhãn
+Giữ nguyên 100% văn bản và vector, chỉ **tráo ngẫu nhiên nhãn của 5 facets** trên mỗi bài báo:
+
+| Encoder | Trọng số | Hit@3 Gốc | Hit@3 Sau Tráo (mean ± std) | $\Delta$ Hit@3 | MRR Gốc | MRR Sau Tráo | $\Delta$ MRR |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **BERT** | `Locked w*_ExpB` | 44.64% | 42.02% ± 1.82% | **-2.62 pp** | 0.3797 | 0.3545 | -0.0252 |
+| **BERT** | `Venue-Aligned` | 46.43% | 43.21% ± 1.16% | **-3.21 pp** | 0.3694 | 0.3634 | -0.0060 |
+| **SPECTER2** | `Locked w*_ExpB` | 52.98% | 45.83% ± 3.45% | **-7.14 pp** | 0.4026 | 0.3740 | **-0.0286** |
+| **SPECTER2** | `Venue-Aligned` | 52.98% | 44.64% ± 2.56% | **-8.33 pp** | 0.4015 | 0.3732 | **-0.0283** |
+
+$\rightarrow$ Chứng minh dứt khoát hiệu năng của `5 Facets` đến từ **sự gán đúng vai trò ngữ nghĩa của từng slot facet**, không phải chỉ nhờ lọc từ khóa.
+
+### 8.4. Kiểm định Thống kê `SPECTER2` (Bảng 1) & Ghi chú Minh bạch Kỹ thuật
+- **Ý nghĩa thống kê trên `SPECTER2` (`McNemar Exact Hit@3 vs Full-text`):** Khác với `BERT` (nơi các phương pháp Facet thua có ý nghĩa thống kê), trên `SPECTER2`, **`Locked w*_ExpB` không còn khác biệt có ý nghĩa thống kê về `Hit@3`** so với `Full-text` (`sum_knn`: $p = 0.4869$; `temp_softmax`: $p = 0.4996$; `Equal-weight sum_knn`: $p = 0.1628$).
+- **Ghi chú minh bạch về Pooling & Exp B:**
+  1. Cả `BERT` và `SPECTER2` trong báo cáo này đều sử dụng **`mean` pooling** để đồng nhất kiến trúc pooling giữa hai encoder và với `Exp B` (không suy diễn cho `[CLS]` pooling của `SPECTER2`).
+  2. Số liệu `Exp B` ở Mục 2.2 là kết quả chuẩn khóa cứng sẵn trong repo `exp_b` (không chỉnh sửa code `exp_b`).
+
+---
+
+## 9. Tổng hợp Nhân quả & Bản đồ Codebase Tái lập
 
 ### Kết luận Nhân quả Cho Câu hỏi Nghiên cứu
 1. **Biểu diễn 5 facets giúp ích khi:**
