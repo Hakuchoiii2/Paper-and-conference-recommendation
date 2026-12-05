@@ -7,25 +7,56 @@ import sys
 import zipfile
 
 
-def locate_dataset(slug, folder):
-    roots = [p for p in Path('/kaggle/input').rglob(slug) if p.is_dir()]
+def locate_dataset(slug, folder, input_root=Path('/kaggle/input'), extract_root=Path('/tmp/e2e_datasets')):
+    roots = [p for p in input_root.rglob(slug) if p.is_dir()]
     if len(roots) != 1:
         raise ValueError('Missing or ambiguous dataset: ' + slug)
     root = roots[0]
-    if (root / folder).is_dir():
-        return root / folder
+
+    def is_content(path):
+        if folder == 'payload':
+            return (all((path / name).is_file() for name in
+                        ('pipeline.py', 'requirements.txt', 'queries.jsonl', 'papers.jsonl'))
+                    and all((path / name).is_dir() for name in ('runtime', 'adapter', 'prompts')))
+        if folder == 'run_state':
+            return any((path / key / 'run.json').is_file()
+                       for key in ('Qwen4B', 'Qwen8B', 'Qwen14B', 'Llama8B', 'Gemma9B'))
+        raise ValueError('Unknown dataset content type: ' + folder)
+
+    def find_content(base):
+        # Uploaded directory ZIPs can be expanded without the outer folder.
+        for candidate in (base / folder, base):
+            if is_content(candidate):
+                return candidate
+        # Also handle an extra wrapper directory produced during extraction.
+        marker = 'pipeline.py' if folder == 'payload' else 'run.json'
+        candidates = {p.parent if folder == 'payload' else p.parent.parent
+                      for p in base.rglob(marker)}
+        matches = [p for p in candidates if is_content(p)]
+        if len(matches) > 1:
+            raise ValueError('Ambiguous dataset content: ' + str(base))
+        return matches[0] if matches else None
+
+    found = find_content(root)
+    if found is not None:
+        print(f'Dataset {slug}: {folder} located at {found}', flush=True)
+        return found
     archive = root / (folder + '.zip')
     if not archive.is_file():
-        raise ValueError('Missing dataset folder/archive: ' + folder)
-    target = Path('/tmp/e2e_datasets') / slug / folder
+        listing = ', '.join(p.name for p in sorted(root.iterdir())[:25])
+        raise ValueError(f'Missing dataset content {folder} under {root}; visible entries: {listing}')
+    target = extract_root / slug / folder
     target.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(archive) as stream:
         for info in stream.infolist():
             if not (target / info.filename).resolve().is_relative_to(target.resolve()):
                 raise ValueError('Unsafe dataset archive path')
         stream.extractall(target)
-    # Kaggle directory archives may include the enclosing directory.
-    return target / folder if (target / folder).is_dir() else target
+    found = find_content(target)
+    if found is None:
+        raise ValueError('Archive extracted but required content is missing: ' + str(archive))
+    print(f'Dataset {slug}: extracted {folder} at {found}', flush=True)
+    return found
 
 # RUN_CONFIG is replaced in the staged copy only.
 RUN_CONFIG = None

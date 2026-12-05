@@ -1,5 +1,27 @@
 # Kaggle E2E: trích xuất facet bằng năm adapter final ExpA
 
+Download hiện dùng thư mục ngắn `downloads/<8 ký tự>/` để tránh đường dẫn Windows
+quá dài khi tải `run_state/<model>/workers/<index>/drafts/...`. Các bản tải theo
+cấu trúc cũ được giữ nguyên. Sau khi tải thành công, checkpoint vẫn merge vào
+`resume_dataset/run_state/<model>/` như trước. CLI tải lỗi giữa chừng có thể để
+lại file partial trong downloads và chưa thực hiện merge; không xóa bản tải đó.
+
+## Bản sửa lỗi validator evidence có ký hiệu
+
+`span_fix.py` sửa việc ánh xạ vị trí token khi gold normalizer giữ `+`, `#`,
+`C++`, `C#` nhưng offset tokenizer cũ chỉ đếm `\w+`, gây IndexError hoặc cắt sai
+evidence. Chỉ cài bản sửa trong bộ nhớ E2E, không sửa runtime final gốc, không
+bỏ qua validator hay thay đổi prompt/model. Hash bản sửa được ghi vào scheduler.
+
+Khi cập nhật bản này: Download output trước, CreateResume (hoặc UpdateResume nếu
+dataset đã có), bật use_resume, SyncCode → UpdateInput → chờ dataset sẵn sàng →
+Push. SyncCode hiện đóng gói thêm span_fix.py. Các checkpoint từ bản một GPU và
+hai GPU trước bản sửa được nhận diện bằng hash runner cũ và dùng lại khi input,
+decoder, runtime, prompt, adapter và generation khác vẫn khớp. Các bài đã xong
+được giữ; bài gây lỗi được chạy tiếp qua bản sửa.
+
+Chạy test Python đầy đủ: `python -m unittest discover -s . -p "test_*.py" -v`.
+
 Hai input văn bản gốc → một model đã fine-tune → hai file facet/model.
 Chạy lần lượt năm model sẽ có **10 file JSONL**. Không training lại, không tạo
 ground truth relevance và không chạy ranking trong pipeline này.
@@ -155,6 +177,80 @@ Hạ `max_papers_per_session` cho smoke test (ví dụ 1–2 bài).
 Khi hết quota tuần, giữ input và resume dataset, đợi quota khả dụng rồi Push.
 Không có job tự chờ quota/tự chạy lại. Chuyển selected_model và Push để chạy model
 khác; resume dataset có thể giữ trạng thái của cả năm model.
+
+### Chuyển resume sang tài khoản Kaggle khác
+
+Checkpoint phải được tải về máy từ tài khoản cũ trước; dataset private và kernel
+của tài khoản cũ không tự chuyển quyền sở hữu. Không cần chạy lại Prepare nếu
+payload staging hiện tại vẫn đúng.
+
+1. **Tài khoản cũ:** tải output và merge checkpoint về máy. 
+
+```powershell
+.\kaggle.ps1 Download 
+```
+
+  Lệnh này merge vào `resume_dataset/run_state/'model đang chạy'/`. Đảm bảo output của phiên
+  đã được Kaggle công bố trước khi Download.
+
+2. **Đăng nhập tài khoản mới:**
+
+```powershell
+kaggle auth login
+kaggle auth login --force (nếu đang sài cùng trình duyệt với acc cũ)
+```
+
+  Hoàn tất đăng nhập bằng tài khoản mới theo hướng dẫn của Kaggle CLI. Không chia
+  sẻ hoặc ghi Kaggle token vào README/config.
+
+3. **Đổi owner và bật resume:** mở `config.json`, đổi `owner` thành username Kaggle
+   mới và đặt `use_resume` thành `true`. Trong
+   `staging/input-dataset/dataset-metadata.json`, đổi phần owner của trường `id`
+   thành username mới, giữ nguyên `input_slug`. Làm tương tự với trường `id` trong
+   `resume_dataset/dataset-metadata.json`, giữ nguyên `resume_slug`.
+
+   `resume_dataset/dataset-metadata.json` được tạo sau lần Download. Nếu chưa có
+   file này, quay lại tài khoản cũ và hoàn tất Download trước. Giữ nguyên các slug
+   nếu chúng chưa được dùng trong tài khoản mới.
+
+4. **Tạo input dataset riêng tư dưới tài khoản mới:**
+
+```powershell
+.\kaggle.ps1 CreateInput
+```
+
+  Nếu input dataset đã tồn tại dưới tài khoản mới, dùng lệnh cập nhật:
+
+```powershell
+\.\kaggle.ps1 UpdateInput -Message 'copy input to new account'
+```
+
+5. **Đăng checkpoint lên resume dataset của tài khoản mới:** lần đầu dùng:
+
+```powershell
+\.\kaggle.ps1 CreateResume
+```
+
+  Nếu resume dataset đã tồn tại dưới tài khoản mới, dùng:
+
+```powershell
+\.\kaggle.ps1 UpdateResume -Message 'migrate resume checkpoint'
+```
+
+6. **Chạy tiếp:** chờ Kaggle xử lý xong cả input và resume dataset, sau đó push
+  kernel. Chọn model cần resume bằng config hoặc `-Model`:
+
+```powershell
+\.\kaggle.ps1 Push -Model Qwen4B
+```
+
+  Lệnh Push tạo/cập nhật kernel theo owner mới và gắn dataset của tài khoản đó.
+  Kiểm tra trên Kaggle rằng hai dataset đã tạo/cập nhật thành công trước khi Push;
+  một số lỗi từ máy chủ có thể không được CLI báo bằng exit code khác 0.
+
+Không dùng tùy chọn public để chuyển dữ liệu. Trước khi Push, xác nhận `owner` và
+các trường `id` trong metadata đều trỏ đến username mới; không xóa checkpoint local
+cho đến khi dataset resume mới được tạo/cập nhật thành công.
 
 Mỗi bài hoàn thành có record và checksum; signature bao gồm input, generation,
 prompt, runtime, decoder và bytes của adapter. Có cả draft của lượt đầu để dùng

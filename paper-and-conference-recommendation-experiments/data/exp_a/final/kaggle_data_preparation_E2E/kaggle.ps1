@@ -92,7 +92,7 @@ switch ($Action) {
         foreach ($Name in @('config.json','requirements.txt')) {
             Copy-Item -LiteralPath (Join-Path $Final $Name) -Destination (Join-Path $Payload $Name)
         }
-        foreach ($Name in @('pipeline.py','decoder.py')) {
+        foreach ($Name in @('pipeline.py','decoder.py','span_fix.py')) {
             Copy-Item -LiteralPath (Join-Path $Root $Name) -Destination (Join-Path $Payload $Name)
         }
         Copy-Item -LiteralPath (Join-Path $Root 'input/queries/queries.jsonl') -Destination (Join-Path $Payload 'queries.jsonl')
@@ -104,7 +104,7 @@ switch ($Action) {
     'SyncCode' {
         $Payload=Join-Path $Data 'payload'
         if (-not (Test-Path $Payload)) { throw 'Run Prepare first.' }
-        foreach ($Name in @('pipeline.py','decoder.py')) {
+        foreach ($Name in @('pipeline.py','decoder.py','span_fix.py')) {
             Copy-Item -LiteralPath (Join-Path $Root $Name) -Destination (Join-Path $Payload $Name) -Force
         }
         Prepare-Kernel
@@ -118,7 +118,10 @@ switch ($Action) {
     }
     'Status' { Invoke-Kaggle -Arguments @('kernels','status',$KernelId) }
     'Download' {
-        $Target=Join-Path $Root ('downloads/'+$Model+'/'+[guid]::NewGuid().ToString('N'))
+        # Deep worker/draft paths exceeded 260 characters with model + full GUID.
+        # Model identity is already inside run_state/<model>; keep the local prefix short.
+        $Target=Join-Path $Root ('downloads/'+[guid]::NewGuid().ToString('N').Substring(0,8))
+        if(Test-Path $Target) { throw 'Download identifier collision; run Download again.' }
         New-Item -ItemType Directory -Path $Target -Force | Out-Null
         Invoke-Kaggle -Arguments @('kernels','output',$KernelId,'-p',$Target)
         $States=@(Get-ChildItem -LiteralPath $Target -Recurse -Filter 'run.json' | Where-Object { $_.Directory.Name -eq $Model })

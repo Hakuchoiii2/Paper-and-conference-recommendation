@@ -13,6 +13,7 @@ import time
 
 FACETS = ('problem', 'task', 'method', 'dataset', 'contribution')
 LEGACY_PIPELINE_SHA256 = '2297f8a509db235b4358a1551bd45da346da18f48fe72ed943764a7afd6c8e00'
+DUAL_PIPELINE_SHA256 = 'a0adf9637547a5b12e7573f18e4d8091c9ea011c74414bdc8fbae60f14fd858a'
 
 
 def digest(value):
@@ -135,28 +136,34 @@ def run(payload, key, output_root, saved=None, max_seconds=18000, safety_seconds
                 with path.open('rb') as stream:
                     hashes[path.relative_to(payload).as_posix()] = hashlib.file_digest(stream, 'sha256').hexdigest()
     # The runner/decoder also belong to the resume identity.
-    for name in ('pipeline.py', 'decoder.py'):
+    for name in ('pipeline.py', 'decoder.py', 'span_fix.py'):
         hashes[name] = hashlib.sha256((payload / name).read_bytes()).hexdigest()
     identity_config = {k: v for k, v in generation.items() if k not in ('adapter_path', 'cache_dir')}
     signature = digest(dict(queries=queries, corpus=corpus, generation=identity_config, files=hashes))
     output = output_root / key
     # Only the scheduler changed. Accept the exact previous runner's signature
     # when every source/prompt/adapter/decoder/runtime hash is otherwise identical.
-    old_hashes = dict(hashes, **{'pipeline.py': LEGACY_PIPELINE_SHA256})
-    legacy_signature = digest(dict(queries=queries, corpus=corpus, generation=identity_config, files=old_hashes))
+    compatible_signatures = set()
+    for old_pipeline in (LEGACY_PIPELINE_SHA256, DUAL_PIPELINE_SHA256):
+        old_hashes = {k: v for k, v in hashes.items() if k != 'span_fix.py'}
+        old_hashes['pipeline.py'] = old_pipeline
+        compatible_signatures.add(digest(dict(queries=queries, corpus=corpus, generation=identity_config, files=old_hashes)))
     for candidate in (output / 'run.json', saved / key / 'run.json' if saved else None):
         if candidate and candidate.exists():
             existing = json.loads(candidate.read_text())['signature']
-            if existing == legacy_signature:
-                signature = legacy_signature
-                print('Reusing compatible single-GPU checkpoint identity.', flush=True)
+            if existing in compatible_signatures:
+                signature = existing
+                print('Reusing compatible pre-fix checkpoint identity.', flush=True)
     if worker_index is None:
         restore_state(saved, output, key, signature)
-        write(output / 'scheduler.json', dict(workers=workers, pipeline_sha256=hashes['pipeline.py']))
+        write(output / 'scheduler.json', dict(workers=workers, pipeline_sha256=hashes['pipeline.py'],
+                                             span_fix_sha256=hashes['span_fix.py']))
     elif worker_index not in range(workers):
         raise ValueError('Invalid worker index')
     policy = load_module('e2e_policy', payload / 'runtime/gold_policy.py')
     shared = policy.load_shared(payload / 'runtime')
+    span_fix = load_module('e2e_span_fix', payload / 'span_fix.py')
+    span_fix.install(shared)
     records = {}
 
     def refresh():
@@ -199,6 +206,7 @@ def run(payload, key, output_root, saved=None, max_seconds=18000, safety_seconds
                 break
             if decoder is None:
                 decoder, runtime = load_module('e2e_decoder', payload / 'decoder.py').load_generator(generation)
+                runtime['validator_bugfix'] = span_fix.VERSION
             record = policy.annotate_fresh(shared, paper, instruction, generation, runtime, decoder, work, signature=signature)
             shared.save_record(output / 'records' / f'{paper["paper_id"]}.json', record, signature)
             print(f'{key} GPU{worker_index}: {paper["paper_id"]}; fallback={record["fallback_used"]}', flush=True)
