@@ -18,5 +18,41 @@ models/
 /results/
 /.test-tmp/
 
+# Ignore generated tables, LaTeX files, and exports
+*.csv
+!data/**/*.csv
+*.tex
+report_tables/
+
+# Ignore heavy binary data, embeddings, checkpoints and models
+*.npz
+*.npy
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.onnx
+*.parquet
+*.h5
+*.hdf5
+*.feather
+*.pkl
+*.pickle
+*.sqlite3*
+*.db
+
+# Archives and logs
+*.tar
+*.tar.gz
+*.zip
+*.7z
+*.rar
+*.log
+
+# Embedding and temporary caches
+.embedding_cache/
+*.embedding_cache/
+temp/
+tmp/
 paper-and-conference-recommendation-experiments/data/exp_b/ground_truth_generation/output/model_A_all_queries_evaluation.json
 paper-and-conference-recommendation-experiments/data/exp_b/ground_truth_generation/output/model_B_all_queries_evaluation.json
