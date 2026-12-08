@@ -125,8 +125,14 @@ export interface AnalysisDetail {
   timings: AnalysisTimings;
 }
 
+export type EmbeddingModel = 'tfidf' | 'bert-base' | 'specter2';
 export type PaperRankingMethod = 'whole_text' | 'equal_facets' | 'weighted_facets';
-export type ConferenceRankingMethod = 'fulltext_softmax' | 'facet_first_top_m' | 'adaptive_fusion';
+export type ConferenceRankingMethod =
+  | 'fulltext_softmax'
+  | 'paper_first_knn'
+  | 'facet_first_top_m'
+  | 'facet_first_venue_aligned'
+  | 'adaptive_fusion';
 
 export interface CreateAnalysisRequest {
   title: string;
@@ -147,7 +153,7 @@ export interface CreateAnalysisResponse {
 }
 
 export interface RerankAnalysisRequest {
-  embedding_model?: 'tfidf' | 'bert-base';
+  embedding_model?: EmbeddingModel;
   paper_ranking_method?: PaperRankingMethod;
   conference_ranking_method?: ConferenceRankingMethod;
   top_k?: number;
@@ -155,7 +161,7 @@ export interface RerankAnalysisRequest {
 
 export interface RerankAnalysisResponse {
   analysis_id: string;
-  embedding_model: 'tfidf' | 'bert-base';
+  embedding_model: EmbeddingModel;
   paper_ranking_method: PaperRankingMethod;
   conference_ranking_method: ConferenceRankingMethod;
   ranking_ms: number;

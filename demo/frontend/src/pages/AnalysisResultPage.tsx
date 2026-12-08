@@ -39,8 +39,11 @@ import type {
   PaperRankingResponse,
 } from '../types/api';
 
-function parseEmbeddingFromScorer(scorer?: string): 'tfidf' | 'bert-base' {
-  return (scorer || '').toLowerCase().includes('bert') ? 'bert-base' : 'tfidf';
+function parseEmbeddingFromScorer(scorer?: string): 'tfidf' | 'bert-base' | 'specter2' {
+  const s = (scorer || '').toLowerCase();
+  if (s.includes('specter')) return 'specter2';
+  if (s.includes('bert')) return 'bert-base';
+  return 'tfidf';
 }
 
 function parsePaperMethodFromScorer(scorer?: string): PaperRankingMethod {
@@ -53,6 +56,8 @@ function parsePaperMethodFromScorer(scorer?: string): PaperRankingMethod {
 function parseConfMethodFromScorer(scorer?: string): ConferenceRankingMethod {
   const s = (scorer || '').toLowerCase();
   if (s.includes('adaptive_fusion') || s.includes('gated')) return 'adaptive_fusion';
+  if (s.includes('facet_first_venue_aligned')) return 'facet_first_venue_aligned';
+  if (s.includes('paper_first')) return 'paper_first_knn';
   if (s.includes('facet_first') || s.includes('flat_facet')) return 'facet_first_top_m';
   return 'fulltext_softmax';
 }
@@ -101,7 +106,7 @@ export function AnalysisResultPage() {
   const [reExtracting, setReExtracting] = useState(false);
   const [reExtractError, setReExtractError] = useState<string | null>(null);
 
-  const [rankEmbedding, setRankEmbedding] = useState<'tfidf' | 'bert-base'>(exploreEmbedding);
+  const [rankEmbedding, setRankEmbedding] = useState<'tfidf' | 'bert-base' | 'specter2'>(exploreEmbedding);
   const [rankPaperMethod, setRankPaperMethod] = useState<PaperRankingMethod>(explorePaperMethod);
   const [rankConfMethod, setRankConfMethod] = useState<ConferenceRankingMethod>(exploreConfMethod);
   const [reranking, setReranking] = useState(false);
@@ -274,7 +279,7 @@ export function AnalysisResultPage() {
   const activeExtractorModel = runtime?.loaded_model_key || 'Qwen3-4B';
 
   const handleRerankChange = async (next: {
-    embedding?: 'tfidf' | 'bert-base';
+    embedding?: 'tfidf' | 'bert-base' | 'specter2';
     paperMethod?: PaperRankingMethod;
     confMethod?: ConferenceRankingMethod;
   }) => {
@@ -677,12 +682,13 @@ export function AnalysisResultPage() {
                     value={rankEmbedding}
                     disabled={reranking}
                     onChange={(e) =>
-                      handleRerankChange({ embedding: e.target.value as 'tfidf' | 'bert-base' })
+                      handleRerankChange({ embedding: e.target.value as 'tfidf' | 'bert-base' | 'specter2' })
                     }
                     className="h-7 rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none disabled:opacity-60"
                   >
                     <option value="tfidf">TF-IDF</option>
                     <option value="bert-base">BERT-base (768d)</option>
+                    <option value="specter2">SPECTER2 (768d)</option>
                   </select>
                 </div>
 
@@ -836,8 +842,10 @@ export function AnalysisResultPage() {
                       className="h-7 rounded-md border border-indigo-200 bg-white px-2 text-xs font-medium text-indigo-800 focus:border-indigo-500 focus:outline-none disabled:opacity-60"
                     >
                       <option value="fulltext_softmax">Full-text temp_softmax</option>
-                      <option value="facet_first_top_m">Facet-First Top-m (m=3)</option>
-                      <option value="adaptive_fusion">Adaptive Fusion (β=0.3)</option>
+                      <option value="paper_first_knn">Paper-First Sum-kNN (k=25)</option>
+                      <option value="facet_first_top_m">Facet-First Top-m (Locked Exp B)</option>
+                      <option value="facet_first_venue_aligned">Facet-First Top-m (Venue-Aligned 0.2×5)</option>
+                      <option value="adaptive_fusion">Adaptive Fusion (β=0.3) [Tham chiếu]</option>
                     </select>
                   </div>
                 </div>

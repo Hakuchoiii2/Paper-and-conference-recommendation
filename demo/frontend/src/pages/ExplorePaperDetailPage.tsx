@@ -278,11 +278,12 @@ export function ExplorePaperDetailPage() {
                   </span>
                   <select
                     value={exploreEmbedding}
-                    onChange={(e) => setExploreEmbedding(e.target.value as 'bert-base' | 'tfidf')}
+                    onChange={(e) => setExploreEmbedding(e.target.value as 'bert-base' | 'specter2' | 'tfidf')}
                     className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none"
                   >
                     <option value="tfidf">TF-IDF Cosine (Mặc định)</option>
                     <option value="bert-base">BERT-base-uncased (768d)</option>
+                    <option value="specter2">SPECTER2 (768d - Khoa học)</option>
                   </select>
                 </div>
 
@@ -313,14 +314,21 @@ export function ExplorePaperDetailPage() {
                     value={exploreConfMethod}
                     onChange={(e) =>
                       setExploreConfMethod(
-                        e.target.value as 'fulltext_softmax' | 'facet_first_top_m' | 'adaptive_fusion'
+                        e.target.value as
+                          | 'fulltext_softmax'
+                          | 'paper_first_knn'
+                          | 'facet_first_top_m'
+                          | 'facet_first_venue_aligned'
+                          | 'adaptive_fusion'
                       )
                     }
                     className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none"
                   >
                     <option value="fulltext_softmax">Full-text temp_softmax (Mặc định)</option>
-                    <option value="facet_first_top_m">Facet-First Top-m (m=3)</option>
-                    <option value="adaptive_fusion">Adaptive Fusion (β=0.3)</option>
+                    <option value="paper_first_knn">Paper-First Sum-kNN (k=25)</option>
+                    <option value="facet_first_top_m">Facet-First Top-m (Locked Exp B)</option>
+                    <option value="facet_first_venue_aligned">Facet-First Top-m (Venue-Aligned 0.2×5)</option>
+                    <option value="adaptive_fusion">Adaptive Fusion (β=0.3) [Tham chiếu]</option>
                   </select>
                 </div>
               </div>

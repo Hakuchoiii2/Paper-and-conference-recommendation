@@ -29,13 +29,13 @@ from schemas import (
     FacetKey,
 )
 from service import (
-    CONF_GATE_KAPPA,
-    CONF_GATE_TAU,
-    CONF_KNN_K,
-    CONF_SOLUTION_WEIGHTS,
+    CONF_FACET_FIRST_TOP_M,
+    CONF_SOFTMAX_K,
+    CONF_SOFTMAX_TAU,
+    CONF_VENUE_ALIGNED_WEIGHTS,
     FIXED_WEIGHTS,
     build_tfidf_vector,
-    sigmoid,
+    normalize_embedding_model,
 )
 
 FACETS: List[FacetKey] = ["problem", "task", "method", "dataset", "contribution"]
@@ -696,7 +696,8 @@ class ExploreEngine:
         top_k: int = 5,
         exclude_titles: Optional[set[str]] = None,
     ) -> List[ExploreConferenceItem]:
-        """Rank top-K conferences for the currently viewed paper using Gated 5-Facet k-NN."""
+        """Rank top-K conferences for the currently viewed paper using Facet-First Venue-Aligned (m=3, 0.20×5)
+        or Full-text temp_softmax (k=30, tau=0.02) when facets are unavailable — matching feat/conf-v2."""
         n_train = len(self.service.conf_train_pool)
         if n_train == 0 or not self.service.conf_train_dense:
             return []
@@ -716,81 +717,92 @@ class ExploreEngine:
             else:
                 facet_sims[f] = np.full(n_train, -1.0, dtype=np.float32)
 
-        has_any_facet = any(query_masks.get(f, False) for f in FACETS)
-        neighbor_scores: List[Tuple[float, int]] = []
         exclude_norm = exclude_titles or set()
+        valid_indices: List[int] = []
+        venue_indices: Dict[str, List[int]] = {}
         for i in range(n_train):
             row_title = (self.service.conf_train_pool[i].get("title") or "").strip().lower()
             if row_title and row_title in exclude_norm:
                 continue
-            if not has_any_facet:
-                score = float(whole_sims[i])
-            else:
-                prob_s = float(facet_sims["problem"][i])
-                gate = sigmoid(CONF_GATE_KAPPA * (prob_s - CONF_GATE_TAU)) if prob_s >= 0.0 else 0.5
-                sol_num = 0.0
-                sol_den = 0.0
-                for sf, w in CONF_SOLUTION_WEIGHTS.items():
-                    s_val = float(facet_sims[sf][i])
-                    if s_val >= 0.0:
-                        sol_num += w * s_val
-                        sol_den += w
-                sol = (sol_num / sol_den) if sol_den > 0.0 else float(whole_sims[i])
-                score = gate * sol
-            neighbor_scores.append((score, i))
+            valid_indices.append(i)
+            cid = self.service.conf_train_pool[i]["conference_id"]
+            venue_indices.setdefault(cid, []).append(i)
 
-        neighbor_scores.sort(key=lambda x: -x[0])
-        top_neighbors = neighbor_scores[:CONF_KNN_K]
-
-        cid_votes: Dict[str, int] = {}
-        cid_score_sum: Dict[str, float] = {}
-        cid_facet_acc: Dict[str, Dict[FacetKey, List[float]]] = {}
-
-        for sc, idx in top_neighbors:
-            row = self.service.conf_train_pool[idx]
-            cid = row["conference_id"]
-            cid_votes[cid] = cid_votes.get(cid, 0) + 1
-            cid_score_sum[cid] = cid_score_sum.get(cid, 0.0) + sc
-            if cid not in cid_facet_acc:
-                cid_facet_acc[cid] = {f: [] for f in FACETS}
-            for f in FACETS:
-                val = float(facet_sims[f][idx])
-                if val >= 0.0:
-                    cid_facet_acc[cid][f].append(val)
-
-        ranked_cids = sorted(
-            cid_score_sum.keys(),
-            key=lambda c: (-cid_score_sum[c], -cid_votes[c], c),
-        )
-        max_sum = max(cid_score_sum.values()) if cid_score_sum else 1.0
-        max_sum = max(max_sum, 1e-6)
-
+        has_any_facet = any(query_masks.get(f, False) for f in FACETS)
         out: List[ExploreConferenceItem] = []
-        for rank_idx, cid in enumerate(ranked_cids[:top_k], start=1):
+
+        if not has_any_facet:
+            whole_rows = sorted(
+                [(float(whole_sims[i]), self.service.conf_train_pool[i]["paper_id"], i) for i in valid_indices],
+                key=lambda x: (-x[0], x[1]),
+            )[:CONF_SOFTMAX_K]
+            scores: Dict[str, float] = {}
+            votes: Dict[str, int] = {}
+            if whole_rows:
+                max_s = whole_rows[0][0]
+                exps = [math.exp((s - max_s) / CONF_SOFTMAX_TAU) for s, _, _ in whole_rows]
+                tot = sum(exps) or 1.0
+                for (_, _, idx), w in zip(whole_rows, exps):
+                    cid = self.service.conf_train_pool[idx]["conference_id"]
+                    scores[cid] = scores.get(cid, 0.0) + w / tot
+                    votes[cid] = votes.get(cid, 0) + 1
+            for rank_idx, cid in enumerate(sorted(scores.keys(), key=lambda c: (-scores[c], c))[:top_k], start=1):
+                conf = self.service.conferences.get(cid)
+                if not conf:
+                    continue
+                out.append(
+                    ExploreConferenceItem(
+                        rank=rank_idx,
+                        conference_id=cid,
+                        acronym=conf.acronym,
+                        canonical_name=conf.name,
+                        match_score=round(float(scores[cid]), 4),
+                        vote_count=votes.get(cid, 0),
+                        homepage_url=conf.url,
+                        supporting_facets=[],
+                    )
+                )
+            return out
+
+        scored_venues: List[Tuple[float, str, Dict[FacetKey, float], int]] = []
+        for cid, v_idxs in venue_indices.items():
+            num = 0.0
+            den = 0.0
+            per_f: Dict[FacetKey, float] = {}
+            for f in FACETS:
+                if not query_masks.get(f, False):
+                    continue
+                f_vals = sorted(
+                    [float(facet_sims[f][i]) for i in v_idxs if float(facet_sims[f][i]) >= 0.0],
+                    reverse=True,
+                )
+                if not f_vals:
+                    continue
+                m_eff = min(CONF_FACET_FIRST_TOP_M, len(f_vals))
+                r_vf = sum(f_vals[:m_eff]) / m_eff
+                per_f[f] = r_vf
+                w_f = CONF_VENUE_ALIGNED_WEIGHTS[f]
+                num += w_f * r_vf
+                den += w_f
+            if den > 0.0:
+                scored_venues.append((num / den, cid, per_f, len(v_idxs)))
+
+        scored_venues.sort(key=lambda x: (-x[0], x[1]))
+        for rank_idx, (sc, cid, per_f, v_cnt) in enumerate(scored_venues[:top_k], start=1):
             conf = self.service.conferences.get(cid)
             if not conf:
                 continue
-            avg_by_f = {
-                f: (sum(vals) / len(vals) if vals else 0.0)
-                for f, vals in cid_facet_acc[cid].items()
-            }
-            supporting = sorted(
-                [f for f in FACETS if avg_by_f[f] > 0.20],
-                key=lambda f: -avg_by_f[f],
-            )[:3]
+            supporting = [f for f, _ in sorted(per_f.items(), key=lambda x: -x[1])[:3]]
             if not supporting:
                 supporting = ["problem", "task", "method"]
-            # Normalized display match score (avg neighbor similarity * vote confidence)
-            avg_sim = cid_score_sum[cid] / max(cid_votes[cid], 1)
-            norm_score = min(1.0, 0.6 * avg_sim + 0.4 * (cid_score_sum[cid] / max_sum))
             out.append(
                 ExploreConferenceItem(
                     rank=rank_idx,
                     conference_id=cid,
                     acronym=conf.acronym,
                     canonical_name=conf.name,
-                    match_score=round(float(norm_score), 4),
-                    vote_count=cid_votes[cid],
+                    match_score=round(float(sc), 4),
+                    vote_count=v_cnt,
                     homepage_url=conf.url,
                     supporting_facets=supporting,
                 )
@@ -945,7 +957,10 @@ class ExploreEngine:
         method: str = "weighted_facets",
         top_k: int = 18,
         offset: int = 0,
+        emb_key: str = "bert-base",
     ) -> Tuple[List[ExploreRecommendationItem], bool]:
+        corpus_mat = self.service.dense_corpus.get(emb_key) or self.service.corpus_dense
+        corpus_mask = self.service.dense_corpus_mask.get(emb_key) or self.service.corpus_dense_mask
         n_papers = len(self.service.corpus_pids)
         per_facet_sims: Dict[FacetKey, np.ndarray] = {
             f: np.zeros(n_papers, dtype=np.float32) for f in FACETS
@@ -955,7 +970,7 @@ class ExploreEngine:
         if method == "whole_text" or not has_any_facet:
             qv = query_vecs.get("whole_text")
             if qv is not None and query_masks.get("whole_text", False):
-                total_scores = np.clip(self.service.corpus_dense["whole_text"] @ qv, 0.0, 1.0)
+                total_scores = np.clip(corpus_mat["whole_text"] @ qv, 0.0, 1.0)
             else:
                 total_scores = np.zeros(n_papers, dtype=np.float32)
         else:
@@ -965,8 +980,8 @@ class ExploreEngine:
             for f in FACETS:
                 if query_masks.get(f, False):
                     qv = query_vecs[f]
-                    raw = np.clip(self.service.corpus_dense[f] @ qv, 0.0, 1.0)
-                    valid = self.service.corpus_dense_mask[f]
+                    raw = np.clip(corpus_mat[f] @ qv, 0.0, 1.0)
+                    valid = corpus_mask[f]
                     sims = np.where(valid, raw, 0.0)
                     weighted_sum += np.where(valid, weights[f] * raw, 0.0)
                     weight_denom += np.where(valid, weights[f], 0.0)
@@ -1201,8 +1216,8 @@ class ExploreEngine:
         exclude_ids = {r["paper_id"] for r in rows}
         exclude_titles = {(r["title"] or "").strip().lower() for r in rows}
 
-        use_tfidf = "tfidf" in (embedding or "").lower()
-        if use_tfidf:
+        emb_key = normalize_embedding_model(embedding)
+        if emb_key == "tfidf":
             items, has_more = self._rank_against_kb_tfidf(
                 profile_rows=rows,
                 exclude_ids=exclude_ids,
@@ -1212,10 +1227,60 @@ class ExploreEngine:
                 offset=offset,
             )
             emb_used = "tfidf"
-        else:
-            # Compute 5-Facet Mean Vector User Profile (averaging only PRESENT facets, then L2-normalizing)
+        elif emb_key == "specter2" and bool(self.service.dense_corpus.get("specter2")):
+            sp_mat = self.service.dense_corpus["specter2"]
+            sp_mask = self.service.dense_corpus_mask["specter2"]
+            pid_to_idx = {pid: idx for idx, pid in enumerate(self.service.corpus_pids)}
+            sp_model = None
             mean_vecs: Dict[str, np.ndarray] = {}
             mean_masks: Dict[str, bool] = {}
+            for field in FIELDS:
+                acc = np.zeros(self.dim, dtype=np.float32)
+                cnt = 0
+                for r in rows:
+                    r_pid = r["paper_id"]
+                    if r_pid in pid_to_idx:
+                        idx = pid_to_idx[r_pid]
+                        if sp_mask[field][idx]:
+                            acc += sp_mat[field][idx].astype(np.float32)
+                            cnt += 1
+                    else:
+                        f_map = json.loads(r["facets_json"] or "{}")
+                        txt = (
+                            f"{(r['title'] or '').strip()}. {(r['abstract'] or '').strip()}".strip(". ")
+                            if field == "whole_text"
+                            else "; ".join(str(x).strip() for x in (f_map.get(field) or []) if str(x).strip())
+                        )
+                        if txt:
+                            if sp_model is None:
+                                sp_model = self.service._get_dense_model("specter2")
+                            v = sp_model.encode([txt], normalize_embeddings=True, show_progress_bar=False, convert_to_numpy=True)[0].astype(np.float32)
+                            acc += v
+                            cnt += 1
+                if cnt > 0:
+                    mean_v = acc / float(cnt)
+                    norm = float(np.linalg.norm(mean_v))
+                    mean_vecs[field] = (mean_v / norm).astype(np.float32) if norm > 0 else acc
+                    mean_masks[field] = norm > 0
+                else:
+                    mean_vecs[field] = acc
+                    mean_masks[field] = False
+
+            items, has_more = self._rank_against_kb_bert(
+                query_vecs=mean_vecs,
+                query_masks=mean_masks,
+                exclude_ids=exclude_ids,
+                exclude_titles=exclude_titles,
+                method=method,
+                top_k=top_k,
+                offset=offset,
+                emb_key="specter2",
+            )
+            emb_used = "specter2"
+        else:
+            # Compute 5-Facet Mean Vector User Profile (averaging only PRESENT facets, then L2-normalizing)
+            mean_vecs = {}
+            mean_masks = {}
             for field in FIELDS:
                 acc = np.zeros(self.dim, dtype=np.float32)
                 cnt = 0
@@ -1245,6 +1310,7 @@ class ExploreEngine:
                 method=method,
                 top_k=top_k,
                 offset=offset,
+                emb_key="bert-base",
             )
             emb_used = "bert-base"
 

@@ -74,7 +74,7 @@ export function ExplorePage() {
 
   const fetchFeedPage = async (
     targetPage: number,
-    emb: 'bert-base' | 'tfidf' = exploreEmbedding,
+    emb: 'bert-base' | 'specter2' | 'tfidf' = exploreEmbedding,
     m: 'weighted_facets' | 'equal_facets' | 'whole_text' = explorePaperMethod,
     shouldNotifyProfile = false
   ) => {
@@ -453,11 +453,12 @@ export function ExplorePage() {
               </span>
               <select
                 value={exploreEmbedding}
-                onChange={(e) => setExploreEmbedding(e.target.value as 'bert-base' | 'tfidf')}
+                onChange={(e) => setExploreEmbedding(e.target.value as 'bert-base' | 'specter2' | 'tfidf')}
                 className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 shadow-2xs focus:border-blue-500 focus:outline-none"
               >
                 <option value="tfidf">TF-IDF Cosine (Mặc định)</option>
                 <option value="bert-base">BERT-base-uncased (768d)</option>
+                <option value="specter2">SPECTER2 (768d - Khoa học)</option>
               </select>
             </div>
 

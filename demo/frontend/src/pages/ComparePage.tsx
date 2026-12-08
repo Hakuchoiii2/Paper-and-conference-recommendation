@@ -204,7 +204,7 @@ export function ComparePage() {
           model_key: modelKey,
           mode,
           paper_ranking_method: 'weighted_facets',
-          conference_ranking_method: 'adaptive_fusion',
+          conference_ranking_method: 'facet_first_venue_aligned',
           idempotency_key: `cmp_${modelKey}_${Date.now()}`,
         });
 

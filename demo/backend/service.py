@@ -62,9 +62,10 @@ FIXED_WEIGHTS: Dict[FacetKey, float] = {
     "contribution": 0.05,
 }
 
-# Chuẩn Conference Recommendation v2 (feat/conf-v2 Exp D1–D4)
+# Chuẩn Conference Recommendation v2 (feat/conf-v2)
 CONF_SOFTMAX_K: int = 30
 CONF_SOFTMAX_TAU: float = 0.02
+CONF_PAPER_FIRST_K: int = 25
 CONF_FACET_FIRST_TOP_M: int = 3
 CONF_ADAPTIVE_BETA: float = 0.3
 CONF_LOCKED_WEIGHTS: Dict[FacetKey, float] = {
@@ -74,11 +75,25 @@ CONF_LOCKED_WEIGHTS: Dict[FacetKey, float] = {
     "dataset": 0.10,
     "contribution": 0.10,
 }
+CONF_VENUE_ALIGNED_WEIGHTS: Dict[FacetKey, float] = {
+    "problem": 0.20,
+    "task": 0.20,
+    "method": 0.20,
+    "dataset": 0.20,
+    "contribution": 0.20,
+}
 CONF_METHOD_ALIASES: Dict[str, str] = {
     "whole_text_knn": "fulltext_softmax",
     "flat_facet_knn": "facet_first_top_m",
     "gated_knn": "adaptive_fusion",
 }
+VALID_CONF_METHODS = (
+    "fulltext_softmax",
+    "paper_first_knn",
+    "facet_first_top_m",
+    "facet_first_venue_aligned",
+    "adaptive_fusion",
+)
 
 # Legacy constants kept for explore_engine compatibility
 CONF_GATE_TAU: float = 0.45
@@ -94,7 +109,17 @@ CONF_SOLUTION_WEIGHTS: Dict[FacetKey, float] = {
 
 def normalize_conf_method(raw: Optional[str]) -> str:
     val = (raw or "fulltext_softmax").strip()
-    return CONF_METHOD_ALIASES.get(val, val if val in ("fulltext_softmax", "facet_first_top_m", "adaptive_fusion") else "fulltext_softmax")
+    mapped = CONF_METHOD_ALIASES.get(val, val)
+    return mapped if mapped in VALID_CONF_METHODS else "fulltext_softmax"
+
+
+def normalize_embedding_model(raw: Optional[str]) -> str:
+    low = (raw or "tfidf").strip().lower()
+    if "specter" in low:
+        return "specter2"
+    if "bert" in low or "dense" in low:
+        return "bert-base"
+    return "tfidf"
 
 
 def load_dotenv_file(env_path: Path) -> Dict[str, str]:
@@ -264,7 +289,9 @@ class DemoBackendService:
         self.jobs: Dict[str, JobResponse] = {}
         self.idempotency_map: Dict[str, CreateAnalysisResponse] = {}
         self.paper_rankings_cache: Dict[str, List[PaperRecommendationItem]] = {}
+        self.paper_per_facet_sims: Dict[str, Dict[str, Dict[FacetKey, float]]] = {}
         self.conf_rankings_cache: Dict[str, List[ConferenceRecommendationItem]] = {}
+        self.conf_venue_facet_scores: Dict[str, Dict[str, Dict[FacetKey, float]]] = {}
         self.conf_voting_neighbors: Dict[
             str, Dict[str, List[Tuple[float, Dict, List[FacetKey], Dict[FacetKey, float]]]]
         ] = {}
@@ -277,7 +304,15 @@ class DemoBackendService:
         self.corpus_tfidf: Dict[str, List[Dict[str, float]]] = {}
         self.conf_train_tfidf: Dict[str, List[Dict[str, float]]] = {}
 
-        # Dense BERT-base-uncased precomputed vectors (6 fields + masks, 768d)
+        # Dense precomputed vectors by encoder key ("bert-base", "specter2") — 6 fields + masks, 768d
+        self.dense_corpus: Dict[str, Dict[str, np.ndarray]] = {}
+        self.dense_corpus_mask: Dict[str, Dict[str, np.ndarray]] = {}
+        self.dense_conf_train: Dict[str, Dict[str, np.ndarray]] = {}
+        self.dense_conf_train_mask: Dict[str, Dict[str, np.ndarray]] = {}
+        self.dense_conf_centroids: Dict[str, Dict[str, np.ndarray]] = {}
+        self._dense_models: Dict[str, object] = {}
+
+        # Backward-compatible aliases pointing to bert-base matrices (used by explore_engine)
         self.corpus_dense: Dict[str, np.ndarray] = {}
         self.corpus_dense_mask: Dict[str, np.ndarray] = {}
         self.conf_train_dense: Dict[str, np.ndarray] = {}
@@ -291,12 +326,19 @@ class DemoBackendService:
         val = os.environ.get(key) or self.env.get(key) or default
         return resolve_path(self.demo_dir, val)
 
-    def _get_dense_model(self):
-        if self._dense_model is None:
+    def _get_dense_model(self, emb_key: str = "bert-base"):
+        emb_key = "specter2" if "specter" in (emb_key or "").lower() else "bert-base"
+        if emb_key not in self._dense_models:
             import torch
             from sentence_transformers import SentenceTransformer, models as st_models
 
-            model_path = self._cfg_path("BERT_MODEL_PATH", "../_local/models/bert-base-uncased")
+            if emb_key == "specter2":
+                model_path = self._cfg_path("SPECTER2_MODEL_PATH", "../_local/models/specter2_base")
+                hf_fallback = "allenai/specter2_base"
+            else:
+                model_path = self._cfg_path("BERT_MODEL_PATH", "../_local/models/bert-base-uncased")
+                hf_fallback = "google-bert/bert-base-uncased"
+
             # Nhường toàn bộ VRAM cho LLM 4-bit trên GPU <= 6GB để tránh tràn sang Shared RAM
             device = "cuda" if torch.cuda.is_available() else "cpu"
             if device == "cuda" and self.model_runner.enable_real_llm:
@@ -308,21 +350,25 @@ class DemoBackendService:
                     device = "cpu"
 
             if model_path.exists() and (model_path / "modules.json").exists():
-                self._dense_model = SentenceTransformer(
+                loaded = SentenceTransformer(
                     str(model_path),
                     device=device,
                     local_files_only=True,
                     model_kwargs={"local_files_only": True, "low_cpu_mem_usage": False},
                 )
             else:
-                src_name = str(model_path) if model_path.exists() else "google-bert/bert-base-uncased"
+                src_name = str(model_path) if model_path.exists() else hf_fallback
                 encoder = st_models.Transformer(
                     src_name,
                     model_args={"low_cpu_mem_usage": False},
                 )
                 pool = st_models.Pooling(encoder.get_word_embedding_dimension(), pooling_mode="mean")
-                self._dense_model = SentenceTransformer(modules=[encoder, pool], device=device)
-        return self._dense_model
+                loaded = SentenceTransformer(modules=[encoder, pool], device=device)
+
+            self._dense_models[emb_key] = loaded
+            if emb_key == "bert-base":
+                self._dense_model = loaded
+        return self._dense_models[emb_key]
 
     def _load_demo_artifacts(self) -> None:
         artifacts_dir = self._cfg_path("DEMO_ARTIFACTS_DIR", "../_local/demo_artifacts")
@@ -429,27 +475,40 @@ class DemoBackendService:
                 precomputed_analyses={mk: f"ana_pre_{ex_id}_{mk}" for mk in avail_models},
             )
 
-        # 5. Load precomputed 6-field BERT-base-uncased dense matrices
-        corpus_dense_path = artifacts_dir / "corpus_bert_base_6fields.npz"
-        train_dense_path = artifacts_dir / "conf_train_bert_base_6fields.npz"
-        centroids_dense_path = artifacts_dir / "conf_centroids_bert_base.npz"
+        # 5. Load precomputed 6-field dense matrices for BERT-base-uncased and SPECTER2
+        for emb_key, file_tag in (("bert-base", "bert_base"), ("specter2", "specter2")):
+            corpus_dense_path = artifacts_dir / f"corpus_{file_tag}_6fields.npz"
+            train_dense_path = artifacts_dir / f"conf_train_{file_tag}_6fields.npz"
+            centroids_dense_path = artifacts_dir / f"conf_centroids_{file_tag}.npz"
 
-        if corpus_dense_path.exists():
-            npz = np.load(corpus_dense_path)
-            for field in FIELDS:
-                self.corpus_dense[field] = npz[field].astype(np.float32)
-                self.corpus_dense_mask[field] = npz[f"mask_{field}"].astype(bool)
+            if corpus_dense_path.exists():
+                npz = np.load(corpus_dense_path)
+                self.dense_corpus[emb_key] = {}
+                self.dense_corpus_mask[emb_key] = {}
+                for field in FIELDS:
+                    self.dense_corpus[emb_key][field] = npz[field].astype(np.float32)
+                    self.dense_corpus_mask[emb_key][field] = npz[f"mask_{field}"].astype(bool)
 
-        if train_dense_path.exists():
-            npz = np.load(train_dense_path)
-            for field in FIELDS:
-                self.conf_train_dense[field] = npz[field].astype(np.float32)
-                self.conf_train_dense_mask[field] = npz[f"mask_{field}"].astype(bool)
+            if train_dense_path.exists():
+                npz = np.load(train_dense_path)
+                self.dense_conf_train[emb_key] = {}
+                self.dense_conf_train_mask[emb_key] = {}
+                for field in FIELDS:
+                    self.dense_conf_train[emb_key][field] = npz[field].astype(np.float32)
+                    self.dense_conf_train_mask[emb_key][field] = npz[f"mask_{field}"].astype(bool)
 
-        if centroids_dense_path.exists():
-            npz = np.load(centroids_dense_path)
-            for field in FIELDS:
-                self.conf_centroids_dense[field] = npz[field].astype(np.float32)
+            if centroids_dense_path.exists():
+                npz = np.load(centroids_dense_path)
+                self.dense_conf_centroids[emb_key] = {}
+                for field in FIELDS:
+                    self.dense_conf_centroids[emb_key][field] = npz[field].astype(np.float32)
+
+        # Keep backward-compatible aliases pointing to bert-base
+        self.corpus_dense = self.dense_corpus.get("bert-base", {})
+        self.corpus_dense_mask = self.dense_corpus_mask.get("bert-base", {})
+        self.conf_train_dense = self.dense_conf_train.get("bert-base", {})
+        self.conf_train_dense_mask = self.dense_conf_train_mask.get("bert-base", {})
+        self.conf_centroids_dense = self.dense_conf_centroids.get("bert-base", {})
 
         # 6. Build shared IDF + sparse TF-IDF vectors for all 6 fields (fast in-memory)
         self._build_tfidf_indices()
@@ -631,17 +690,23 @@ class DemoBackendService:
         q_texts = self._query_facet_texts(analysis)
         has_any_facet = any(bool(q_texts[f]) for f in FACETS)
 
-        emb_low = (embedding_model or "").lower()
+        emb_key = normalize_embedding_model(embedding_model)
         use_dense = (
-            ("bert" in emb_low or "dense" in emb_low)
-            and bool(self.corpus_dense)
-            and bool(self.conf_train_dense)
+            emb_key in ("bert-base", "specter2")
+            and bool(self.dense_corpus.get(emb_key))
+            and bool(self.dense_conf_train.get(emb_key))
         )
 
         if use_dense:
             try:
                 self._compute_rankings_dense(
-                    analysis_id, q_title_norm, q_texts, has_any_facet, paper_method, conf_method
+                    analysis_id,
+                    q_title_norm,
+                    q_texts,
+                    has_any_facet,
+                    paper_method,
+                    conf_method,
+                    emb_key=emb_key,
                 )
                 return
             except Exception:
@@ -659,8 +724,16 @@ class DemoBackendService:
         has_any_facet: bool,
         paper_method: str,
         conf_method: str,
+        emb_key: str = "bert-base",
     ) -> None:
-        dense_model = self._get_dense_model()
+        dense_model = self._get_dense_model(emb_key)
+        corpus_mat = self.dense_corpus[emb_key]
+        corpus_mask = self.dense_corpus_mask[emb_key]
+        train_mat = self.dense_conf_train[emb_key]
+        train_mask = self.dense_conf_train_mask[emb_key]
+        emb_slug = "specter2" if emb_key == "specter2" else "bert"
+        emb_scorer_tag = "specter2" if emb_key == "specter2" else "bert_base"
+
         q_vecs: Dict[str, Optional[np.ndarray]] = {}
         non_empty_fields = [f for f in FIELDS if q_texts.get(f)]
         if non_empty_fields:
@@ -677,11 +750,20 @@ class DemoBackendService:
 
         # 1. Paper Recommendation (normalized by common PRESENT facets, matching data/exp_b/ranking)
         n_papers = len(self.corpus_pids)
-        per_facet_sims: Dict[FacetKey, np.ndarray] = {f: np.zeros(n_papers, dtype=np.float32) for f in FACETS}
+        per_facet_sims: Dict[FacetKey, np.ndarray] = {}
+        for f_key in FACETS:
+            qv = q_vecs.get(f_key)
+            if qv is not None:
+                raw = np.clip(corpus_mat[f_key] @ qv, 0.0, 1.0)
+                valid = corpus_mask[f_key]
+                per_facet_sims[f_key] = np.where(valid, raw, 0.0)
+            else:
+                per_facet_sims[f_key] = np.zeros(n_papers, dtype=np.float32)
+
         if paper_method == "whole_text" or not has_any_facet:
             qv = q_vecs["whole_text"]
-            total_scores = np.clip(self.corpus_dense["whole_text"] @ qv, 0.0, 1.0) if qv is not None else np.zeros(n_papers, dtype=np.float32)
-            paper_score_unit = "whole_text_bert_cosine (0–1)"
+            total_scores = np.clip(corpus_mat["whole_text"] @ qv, 0.0, 1.0) if qv is not None else np.zeros(n_papers, dtype=np.float32)
+            paper_score_unit = f"whole_text_{emb_slug}_cosine (0–1)"
         else:
             weights = {f: 0.20 for f in FACETS} if paper_method == "equal_facets" else FIXED_WEIGHTS
             weighted_sum = np.zeros(n_papers, dtype=np.float32)
@@ -689,22 +771,18 @@ class DemoBackendService:
             for f_key in FACETS:
                 qv = q_vecs.get(f_key)
                 if qv is not None:
-                    raw = np.clip(self.corpus_dense[f_key] @ qv, 0.0, 1.0)
-                    valid = self.corpus_dense_mask[f_key]
-                    sims = np.where(valid, raw, 0.0)
+                    valid = corpus_mask[f_key]
+                    raw = per_facet_sims[f_key]
                     weighted_sum += np.where(valid, weights[f_key] * raw, 0.0)
                     weight_denom += np.where(valid, weights[f_key], 0.0)
-                else:
-                    sims = np.zeros(n_papers, dtype=np.float32)
-                per_facet_sims[f_key] = sims
             total_scores = np.where(weight_denom > 0.0, weighted_sum / np.maximum(weight_denom, 1e-8), 0.0)
             paper_score_unit = (
-                "equal_5facet_bert_cosine (0–1)"
+                f"equal_5facet_{emb_slug}_cosine (0–1)"
                 if paper_method == "equal_facets"
-                else "weighted_5facet_bert_cosine (0–1)"
+                else f"weighted_5facet_{emb_slug}_cosine (0–1)"
             )
 
-        paper_items: List[Tuple[float, PaperRecommendationItem]] = []
+        paper_items: List[Tuple[float, int, PaperRecommendationItem]] = []
         for i, pid in enumerate(self.corpus_pids):
             p = self.papers[pid]
             if p.title.strip().lower() == q_title_norm:
@@ -719,6 +797,7 @@ class DemoBackendService:
             paper_items.append(
                 (
                     sim,
+                    i,
                     PaperRecommendationItem(
                         rank=0,
                         paper_id=pid,
@@ -732,17 +811,22 @@ class DemoBackendService:
                     ),
                 )
             )
-        paper_items.sort(key=lambda x: (-x[0], x[1].paper_id))
+        paper_items.sort(key=lambda x: (-x[0], x[2].paper_id))
         ranked_papers: List[PaperRecommendationItem] = []
-        for i, (_, item) in enumerate(paper_items[:50], start=1):
-            item.rank = i
+        top_facet_cache: Dict[str, Dict[FacetKey, float]] = {}
+        for rank_idx, (_, corp_i, item) in enumerate(paper_items[:50], start=1):
+            item.rank = rank_idx
             ranked_papers.append(item)
+            top_facet_cache[item.paper_id] = {
+                f_key: round(float(per_facet_sims[f_key][corp_i]), 4) for f_key in FACETS
+            }
         self.paper_rankings_cache[analysis_id] = ranked_papers
+        self.paper_per_facet_sims[analysis_id] = top_facet_cache
 
         # 2. Conference Recommendation on 602 Train papers
         n_train = len(self.conf_train_pool)
         train_whole_sims = (
-            np.clip(self.conf_train_dense["whole_text"] @ q_vecs["whole_text"], 0.0, 1.0)
+            np.clip(train_mat["whole_text"] @ q_vecs["whole_text"], 0.0, 1.0)
             if q_vecs["whole_text"] is not None
             else np.zeros(n_train, dtype=np.float32)
         )
@@ -750,8 +834,8 @@ class DemoBackendService:
         for f_key in FACETS:
             qv = q_vecs.get(f_key)
             if qv is not None:
-                raw = np.clip(self.conf_train_dense[f_key] @ qv, 0.0, 1.0)
-                train_facet_sims[f_key] = np.where(self.conf_train_dense_mask[f_key], raw, -1.0)
+                raw = np.clip(train_mat[f_key] @ qv, 0.0, 1.0)
+                train_facet_sims[f_key] = np.where(train_mask[f_key], raw, -1.0)
             else:
                 train_facet_sims[f_key] = np.full(n_train, -1.0, dtype=np.float32)
 
@@ -760,15 +844,15 @@ class DemoBackendService:
             conf_method=conf_method,
             train_whole_sims=train_whole_sims,
             train_facet_sims=train_facet_sims,
-            emb_label="bert",
+            emb_label=emb_slug,
             q_title_norm=q_title_norm,
         )
         self.analysis_meta[analysis_id] = {
-            "embedding": "bert-base",
+            "embedding": emb_key,
             "paper_method": paper_method,
             "conf_method": conf_method,
-            "paper_scorer": f"paper_{paper_method}_bert_base",
-            "conf_scorer": f"conf_{conf_method}_bert_base",
+            "paper_scorer": f"paper_{paper_method}_{emb_scorer_tag}",
+            "conf_scorer": f"conf_{conf_method}_{emb_scorer_tag}",
         }
 
     def _compute_rankings_tfidf(
@@ -852,6 +936,7 @@ class DemoBackendService:
             item.rank = i
             ranked_papers.append(item)
         self.paper_rankings_cache[analysis_id] = ranked_papers
+        self.paper_per_facet_sims.pop(analysis_id, None)
 
         # 2. Conference Recommendation on 602 Train papers
         n_train = len(self.conf_train_pool)
@@ -896,10 +981,12 @@ class DemoBackendService:
         emb_label: str,
         q_title_norm: str = "",
     ) -> None:
-        """Implements the 3 locked feat/conf-v2 (Exp D1–D4) venue aggregation methods:
+        """Implements the locked feat/conf-v2 venue aggregation methods:
         1. fulltext_softmax: Temperature-scaled softmax voting over Top-30 whole-text neighbors (tau=0.02).
-        2. facet_first_top_m: Per-Facet Venue Top-3 mean with locked weights (0.40/0.20/0.20/0.10/0.10) & dynamic renorm.
-        3. adaptive_fusion: Coverage-Aware Adaptive Fusion (beta=0.3) of z-scored fulltext_softmax + facet_first_top_m.
+        2. paper_first_knn: Paper-First Sum-kNN (k=25) with Locked w*_ExpB (0.40/0.20/0.20/0.10/0.10) & dynamic renorm.
+        3. facet_first_top_m: Per-Facet Venue Top-3 mean with Locked w*_ExpB (0.40/0.20/0.20/0.10/0.10) & dynamic renorm.
+        4. facet_first_venue_aligned: Per-Facet Venue Top-3 mean with Venue-Aligned Equal weights (0.20×5) & dynamic renorm.
+        5. adaptive_fusion: [Reference] Coverage-Aware Adaptive Fusion (beta=0.3) of z-scored fulltext_softmax + facet_first_top_m.
         """
         conf_method = normalize_conf_method(conf_method)
         n_train = len(self.conf_train_pool)
@@ -941,7 +1028,39 @@ class DemoBackendService:
                         fulltext_scores[cid] += weight / total_exp
 
         # ------------------------------------------------------------------
-        # 2. Facet-First: Per-Facet Venue Top-m (m=3) with locked weights
+        # 2. Paper-First Sum-kNN (k=25) with Locked w*_ExpB & Dynamic Renorm
+        # ------------------------------------------------------------------
+        paper_first_rows: List[Tuple[float, str, int]] = []
+        for i in valid_indices:
+            num = 0.0
+            den = 0.0
+            for f_key in FACETS:
+                s_f = float(train_facet_sims[f_key][i])
+                if s_f >= 0.0:
+                    w_f = CONF_LOCKED_WEIGHTS[f_key]
+                    num += w_f * s_f
+                    den += w_f
+            if den > 0.0:
+                paper_first_rows.append((num / den, self.conf_train_pool[i]["paper_id"], i))
+        paper_first_rows.sort(key=lambda x: (-x[0], x[1]))
+        top_k_pf = paper_first_rows[:CONF_PAPER_FIRST_K]
+
+        paper_first_raw: Dict[str, float] = {cid: 0.0 for cid in self.conf_cids}
+        total_pf_sum = 0.0
+        for sim, _, idx in top_k_pf:
+            cid = self.conf_train_pool[idx]["conference_id"]
+            if cid in paper_first_raw:
+                paper_first_raw[cid] += sim
+                total_pf_sum += sim
+        paper_first_display: Dict[str, float] = {
+            cid: (paper_first_raw[cid] / total_pf_sum if total_pf_sum > 0.0 else 0.0)
+            for cid in self.conf_cids
+        }
+
+        # ------------------------------------------------------------------
+        # 3 & 4. Facet-First: Per-Facet Venue Top-m (m=3)
+        #        - Locked w*_ExpB (0.40/0.20/0.20/0.10/0.10)
+        #        - Venue-Aligned (0.20 × 5)
         # ------------------------------------------------------------------
         query_facet_mask: Dict[FacetKey, bool] = {
             f_key: bool(any(float(train_facet_sims[f_key][i]) >= 0.0 for i in valid_indices))
@@ -951,12 +1070,16 @@ class DemoBackendService:
 
         facet_first_scores: Dict[str, float] = {}
         facet_first_valid: Dict[str, bool] = {}
+        venue_aligned_scores: Dict[str, float] = {}
+        venue_aligned_valid: Dict[str, bool] = {}
         venue_per_facet_top_m: Dict[str, Dict[FacetKey, float]] = {}
 
         for cid in self.conf_cids:
             v_idxs = venue_indices.get(cid, [])
-            num = 0.0
-            den = 0.0
+            num_locked = 0.0
+            den_locked = 0.0
+            num_aligned = 0.0
+            den_aligned = 0.0
             per_f_scores: Dict[FacetKey, float] = {}
             for f_key in FACETS:
                 if not query_facet_mask[f_key]:
@@ -974,19 +1097,34 @@ class DemoBackendService:
                 m_eff = min(CONF_FACET_FIRST_TOP_M, len(valid_f_sims))
                 r_vf = sum(s for s, _ in valid_f_sims[:m_eff]) / m_eff
                 per_f_scores[f_key] = r_vf
-                w_f = CONF_LOCKED_WEIGHTS[f_key]
-                num += w_f * r_vf
-                den += w_f
+
+                w_l = CONF_LOCKED_WEIGHTS[f_key]
+                num_locked += w_l * r_vf
+                den_locked += w_l
+
+                w_a = CONF_VENUE_ALIGNED_WEIGHTS[f_key]
+                num_aligned += w_a * r_vf
+                den_aligned += w_a
+
             venue_per_facet_top_m[cid] = per_f_scores
-            if den > 0.0:
-                facet_first_scores[cid] = num / den
+            if den_locked > 0.0:
+                facet_first_scores[cid] = num_locked / den_locked
                 facet_first_valid[cid] = True
             else:
                 facet_first_scores[cid] = 0.0
                 facet_first_valid[cid] = False
 
+            if den_aligned > 0.0:
+                venue_aligned_scores[cid] = num_aligned / den_aligned
+                venue_aligned_valid[cid] = True
+            else:
+                venue_aligned_scores[cid] = 0.0
+                venue_aligned_valid[cid] = False
+
+        self.conf_venue_facet_scores[analysis_id] = venue_per_facet_top_m
+
         # ------------------------------------------------------------------
-        # 3. Coverage-Aware Adaptive Fusion (beta=0.3) via per-query z-score
+        # 5. Coverage-Aware Adaptive Fusion (beta=0.3) via per-query z-score
         # ------------------------------------------------------------------
         def _zscore_dict(score_map: Dict[str, float], valid_map: Optional[Dict[str, bool]] = None) -> Dict[str, float]:
             vals = [
@@ -1019,6 +1157,12 @@ class DemoBackendService:
             for cid in self.conf_cids
         }
 
+        active_weights = (
+            CONF_VENUE_ALIGNED_WEIGHTS
+            if conf_method == "facet_first_venue_aligned"
+            else CONF_LOCKED_WEIGHTS
+        )
+
         # ------------------------------------------------------------------
         # Build representative historical neighbors per venue for explanation
         # ------------------------------------------------------------------
@@ -1035,14 +1179,13 @@ class DemoBackendService:
                     sim = float(train_whole_sims[i])
                     top_f: List[FacetKey] = []
                 else:
-                    # Paper-level weighted facet score for ranking representative papers within the venue
                     w_num = 0.0
                     w_den = 0.0
                     contrib: List[Tuple[float, FacetKey]] = []
                     for f_key in FACETS:
                         s_f = per_facet_row[f_key]
                         if s_f >= 0.0:
-                            w_f = CONF_LOCKED_WEIGHTS[f_key]
+                            w_f = active_weights[f_key]
                             w_num += w_f * s_f
                             w_den += w_f
                             if s_f > 0.0:
@@ -1063,22 +1206,33 @@ class DemoBackendService:
         c_items: List[Tuple[float, ConferenceRecommendationItem]] = []
         for cid in self.conf_cids:
             conf = self.conferences[cid]
+            per_f = venue_per_facet_top_m.get(cid, {})
             if conf_method == "fulltext_softmax":
                 sort_key = fulltext_scores[cid]
                 display_score = fulltext_scores[cid]
                 prominent: List[FacetKey] = []
+            elif conf_method == "paper_first_knn":
+                sort_key = paper_first_raw[cid]
+                display_score = paper_first_display[cid]
+                prominent = [
+                    f for f, _ in sorted(per_f.items(), key=lambda x: -x[1] * CONF_LOCKED_WEIGHTS[x[0]])[:3]
+                ]
             elif conf_method == "facet_first_top_m":
                 sort_key = facet_first_scores[cid] if facet_first_valid[cid] else -1.0
                 display_score = facet_first_scores[cid] if facet_first_valid[cid] else 0.0
-                per_f = venue_per_facet_top_m.get(cid, {})
                 prominent = [
                     f for f, _ in sorted(per_f.items(), key=lambda x: -x[1] * CONF_LOCKED_WEIGHTS[x[0]])[:3]
+                ]
+            elif conf_method == "facet_first_venue_aligned":
+                sort_key = venue_aligned_scores[cid] if venue_aligned_valid[cid] else -1.0
+                display_score = venue_aligned_scores[cid] if venue_aligned_valid[cid] else 0.0
+                prominent = [
+                    f for f, _ in sorted(per_f.items(), key=lambda x: -x[1] * CONF_VENUE_ALIGNED_WEIGHTS[x[0]])[:3]
                 ]
             else:
                 # adaptive_fusion: rank strictly by z-score, display monotonic sigmoid(z) in (0, 1)
                 sort_key = adaptive_z[cid]
                 display_score = sigmoid(adaptive_z[cid])
-                per_f = venue_per_facet_top_m.get(cid, {})
                 prominent = [
                     f for f, _ in sorted(per_f.items(), key=lambda x: -x[1] * CONF_LOCKED_WEIGHTS[x[0]])[:3]
                 ]
@@ -1251,7 +1405,7 @@ class DemoBackendService:
                     f"Chưa có kết quả tính trước từ LLM thật cho model {req.model_key} với bài mẫu này."
                 )
 
-            emb_tag = "bert" if ("bert" in embedding_model.lower() or "dense" in embedding_model.lower()) else "tfidf"
+            emb_tag = normalize_embedding_model(embedding_model)
             ana_id = f"ana_pre_{matched_ex.example_id}_{req.model_key}_{emb_tag}_{paper_method}_{conf_method}"
             if ana_id not in self.analyses:
                 t_r0 = time.perf_counter()
@@ -1312,7 +1466,7 @@ class DemoBackendService:
                     matched_kb_pid = pid
                     break
             if matched_kb_pid and matched_kb_pid in self.paper_facets:
-                emb_tag = "bert" if ("bert" in embedding_model.lower() or "dense" in embedding_model.lower()) else "tfidf"
+                emb_tag = normalize_embedding_model(embedding_model)
                 ana_id = f"ana_kb_{matched_kb_pid.lower()}_{emb_tag}_{paper_method}_{conf_method}"
                 if ana_id not in self.analyses:
                     t_r0 = time.perf_counter()
@@ -1485,6 +1639,8 @@ class DemoBackendService:
                     model_key=req.model_key,
                 )
             except Exception as exc:
+                import traceback
+                traceback.print_exc()
                 self.runtime.last_error = str(exc)
                 ana.extraction_status = "failed"
                 ana.extraction_error = str(exc)
@@ -1566,7 +1722,7 @@ class DemoBackendService:
         notes = {
             "whole_text": f"Toàn văn (Whole-Text): so sánh trực tiếp Title + Abstract trên 4,210 bài corpus ({emb}).",
             "equal_facets": f"5-Facet Trọng số đều (Equal 0.2 × 5) trên 4,210 bài corpus ({emb}).",
-            "weighted_facets": f"5-Facet Có trọng số (problem 0.4, task 0.2, method 0.2, dataset 0.1, contribution 0.1) trên 4,210 bài corpus ({emb}).",
+            "weighted_facets": f"5-Facet Có trọng số (Problem 0.45, Task 0.20, Method 0.05, Dataset 0.25, Contribution 0.05 — Grid Search Exp B) trên 4,210 bài corpus ({emb}).",
         }
         return PaperRankingResponse(
             analysis_id=analysis_id,
@@ -1590,8 +1746,10 @@ class DemoBackendService:
         c_method = normalize_conf_method(meta.get("conf_method", "fulltext_softmax"))
         disclaimers = {
             "fulltext_softmax": "Full-text temp_softmax (Top-30 láng giềng toàn văn, τ=0.02 từ 602 bài Train 1982–2015). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
-            "facet_first_top_m": "Facet-First Top-m (m=3 bài gần nhất/hội nghị theo từng facet, trọng số 0.40/0.20/0.20/0.10/0.10 từ 602 bài Train). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
-            "adaptive_fusion": "Coverage-Aware Adaptive Fusion (β=0.3 kết hợp Full-text temp_softmax + Facet-First Top-m theo độ phủ facet). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
+            "paper_first_knn": "Paper-First Sum-kNN (Top-25 bài giống nhất theo 5-Facet với trọng số khóa Exp B 0.40/0.20/0.20/0.10/0.10 từ 602 bài Train). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
+            "facet_first_top_m": "Facet-First Top-m (m=3 bài gần nhất/hội nghị theo từng facet, trọng số khóa Exp B 0.40/0.20/0.20/0.10/0.10 từ 602 bài Train). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
+            "facet_first_venue_aligned": "Facet-First Top-m Venue-Aligned (m=3 bài gần nhất/hội nghị theo từng facet, trọng số tối ưu 5-Fold CV 0.20×5 từ 602 bài Train). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
+            "adaptive_fusion": "[Tham chiếu lai] Coverage-Aware Adaptive Fusion (β=0.3 kết hợp Full-text temp_softmax + Facet-First Top-m theo độ phủ facet). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
         }
         return ConferenceRankingResponse(
             analysis_id=analysis_id,
@@ -1622,6 +1780,7 @@ class DemoBackendService:
 
         p_method = meta.get("paper_method", "whole_text")
         active_weights = {f: 0.20 for f in FACETS} if p_method == "equal_facets" else FIXED_WEIGHTS
+        cached_dense_sims = self.paper_per_facet_sims.get(analysis_id, {}).get(paper_id)
         breakdowns: List[FacetAlignmentBreakdown] = []
         weighted_sum = 0.0
         weight_denom = 0.0
@@ -1630,13 +1789,18 @@ class DemoBackendService:
             q_text = " ".join(c.concept for c in q_out.items)
             t_concepts_raw = target_f_map.get(f_key, [])
             t_text = " ".join(t_concepts_raw)
-            f_idf = self.field_idf.get(f_key, self.idf)
-            f_def = self.field_default_idf.get(f_key, self.default_idf)
-            q_vec = build_tfidf_vector(q_text, f_idf, f_def) if q_text else {}
-            t_vec = build_tfidf_vector(t_text, f_idf, f_def) if t_text else {}
-            sim = sparse_cosine(q_vec, t_vec) if (q_vec and t_vec) else 0.0
+            has_pair = bool(q_text.strip() and t_text.strip())
+            if cached_dense_sims is not None:
+                sim = float(cached_dense_sims.get(f_key, 0.0)) if has_pair else 0.0
+            else:
+                f_idf = self.field_idf.get(f_key, self.idf)
+                f_def = self.field_default_idf.get(f_key, self.default_idf)
+                q_vec = build_tfidf_vector(q_text, f_idf, f_def) if q_text else {}
+                t_vec = build_tfidf_vector(t_text, f_idf, f_def) if t_text else {}
+                sim = sparse_cosine(q_vec, t_vec) if (q_vec and t_vec) else 0.0
+                has_pair = bool(q_vec and t_vec)
             w = active_weights[f_key]
-            if q_vec and t_vec:
+            if has_pair:
                 weighted_sum += sim * w
                 weight_denom += w
             contrib = round(sim * w, 4)
@@ -1695,19 +1859,28 @@ class DemoBackendService:
         neighbors = self.conf_voting_neighbors.get(analysis_id, {}).get(conference_id, [])
 
         facet_scores: List[ConferenceFacetScore] = []
+        active_conf_weights = (
+            CONF_VENUE_ALIGNED_WEIGHTS
+            if c_method == "facet_first_venue_aligned"
+            else CONF_LOCKED_WEIGHTS
+        )
+        exact_venue_facet_scores = self.conf_venue_facet_scores.get(analysis_id, {}).get(conference_id, {})
         if c_method != "fulltext_softmax":
             for f_key in FACETS:
                 q_out = ana.facets[f_key]
-                neighbor_sims = sorted(
-                    [
-                        per_f[f_key]
-                        for _, _, _, per_f in neighbors
-                        if per_f.get(f_key, -1.0) >= 0.0
-                    ],
-                    reverse=True,
-                )
-                top_m_sims = neighbor_sims[:CONF_FACET_FIRST_TOP_M]
-                sim = (sum(top_m_sims) / len(top_m_sims)) if top_m_sims else 0.0
+                if f_key in exact_venue_facet_scores:
+                    sim = float(exact_venue_facet_scores[f_key])
+                else:
+                    neighbor_sims = sorted(
+                        [
+                            per_f[f_key]
+                            for _, _, _, per_f in neighbors
+                            if per_f.get(f_key, -1.0) >= 0.0
+                        ],
+                        reverse=True,
+                    )
+                    top_m_sims = neighbor_sims[:CONF_FACET_FIRST_TOP_M]
+                    sim = (sum(top_m_sims) / len(top_m_sims)) if top_m_sims else 0.0
                 neighbor_concepts: List[str] = []
                 seen_c: set[str] = set()
                 for _, row, _, _ in neighbors[:5]:
@@ -1720,7 +1893,7 @@ class DemoBackendService:
                             break
                     if len(neighbor_concepts) >= 6:
                         break
-                w = CONF_LOCKED_WEIGHTS[f_key]
+                w = active_conf_weights[f_key]
                 facet_scores.append(
                     ConferenceFacetScore(
                         facet=f_key,
@@ -1734,13 +1907,17 @@ class DemoBackendService:
 
         formula_map = {
             "fulltext_softmax": "Full-text temp_softmax: So sánh trực tiếp Title + Abstract với 602 bài Train (1982–2015), lấy Top-30 láng giềng bỏ phiếu softmax (τ = 0.02).",
-            "facet_first_top_m": "Facet-First Top-m (m = 3): Với từng facet, lấy trung bình Top-3 bài Train giống nhất thuộc hội nghị, tổng hợp theo trọng số khóa (Problem 0.40, Task 0.20, Method 0.20, Dataset 0.10, Contribution 0.10).",
-            "adaptive_fusion": "Coverage-Aware Adaptive Fusion (β = 0.3): Dung hợp z-score giữa Full-text temp_softmax (k = 30, τ = 0.02) và Facet-First Top-m (m = 3) theo độ phủ facet g(q) của bản thảo.",
+            "paper_first_knn": "Paper-First Sum-kNN (k = 25): Chấm điểm cặp bài báo trên 5 facets (trọng số khóa Exp B: Problem 0.40, Task 0.20, Method 0.20, Dataset 0.10, Contribution 0.10, tái chuẩn hóa mẫu số động) rồi cộng điểm Top-25 bài giống nhất theo hội nghị.",
+            "facet_first_top_m": "Facet-First Top-m (m = 3): Với từng facet, lấy trung bình Top-3 bài Train giống nhất thuộc hội nghị, tổng hợp theo trọng số khóa Exp B (Problem 0.40, Task 0.20, Method 0.20, Dataset 0.10, Contribution 0.10).",
+            "facet_first_venue_aligned": "Facet-First Top-m Venue-Aligned (m = 3): Với từng facet, lấy trung bình Top-3 bài Train giống nhất thuộc hội nghị, tổng hợp theo trọng số tối ưu 5-Fold CV (0.20 × 5, vượt trội ở vùng nhập nhằng nội ngành).",
+            "adaptive_fusion": "[Tham chiếu lai] Coverage-Aware Adaptive Fusion (β = 0.3): Dung hợp z-score giữa Full-text temp_softmax (k = 30, τ = 0.02) và Facet-First Top-m (m = 3) theo độ phủ facet g(q) của bản thảo.",
         }
         method_label_map = {
             "fulltext_softmax": "Full-text temp_softmax",
-            "facet_first_top_m": "Facet-First Top-m",
-            "adaptive_fusion": "Coverage-Aware Adaptive Fusion",
+            "paper_first_knn": "Paper-First Sum-kNN",
+            "facet_first_top_m": "Facet-First Top-m (Locked Exp B)",
+            "facet_first_venue_aligned": "Facet-First Top-m (Venue-Aligned)",
+            "adaptive_fusion": "Coverage-Aware Adaptive Fusion [Tham chiếu lai]",
         }
         return ConferenceExplanationResponse(
             analysis_id=analysis_id,

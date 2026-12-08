@@ -537,6 +537,21 @@ class ModelRunnerManager:
                 local_files_only=is_local_base,
             )
 
+            # Fix transformers 5.x + 4-bit bnb bug where tied lm_head.weight can remain on meta device
+            if hasattr(base_model, "tie_weights"):
+                try:
+                    base_model.tie_weights()
+                except Exception:
+                    pass
+            if (
+                hasattr(base_model, "lm_head")
+                and hasattr(base_model.lm_head, "weight")
+                and getattr(base_model.lm_head.weight, "is_meta", False)
+            ):
+                in_emb = base_model.get_input_embeddings()
+                if in_emb is not None and not getattr(in_emb.weight, "is_meta", False):
+                    base_model.lm_head.weight = in_emb.weight
+
             print(f"   [3/3] Đang gắn LoRA adapter: {adapter_path}...", flush=True)
             peft_config = None
             cfg_file = adapter_path / "adapter_config.json"
@@ -546,6 +561,15 @@ class ModelRunnerManager:
                 filtered_cfg = {k: v for k, v in raw_cfg.items() if k in valid_params}
                 peft_config = LoraConfig(**filtered_cfg)
             peft_model = PeftModel.from_pretrained(base_model, str(adapter_path), config=peft_config)
+            if (
+                hasattr(peft_model, "get_base_model")
+                and hasattr(peft_model.get_base_model(), "lm_head")
+                and getattr(peft_model.get_base_model().lm_head.weight, "is_meta", False)
+            ):
+                bm = peft_model.get_base_model()
+                in_emb = bm.get_input_embeddings()
+                if in_emb is not None and not getattr(in_emb.weight, "is_meta", False):
+                    bm.lm_head.weight = in_emb.weight
             peft_model.eval()
 
             with self._pool_meta_lock:
@@ -676,7 +700,10 @@ class ModelRunnerManager:
                     tokenize=False,
                     add_generation_prompt=True,
                 )
-        input_device = next(model_obj.parameters()).device
+        input_device = next(
+            (p.device for p in model_obj.parameters() if not getattr(p, "is_meta", False)),
+            torch.device("cuda:0" if self.device == "cuda" and torch.cuda.is_available() else "cpu"),
+        )
         model_inputs = tokenizer_obj([text_input], return_tensors="pt").to(input_device)
 
         try:

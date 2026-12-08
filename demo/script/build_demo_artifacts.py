@@ -206,11 +206,17 @@ def encode_6fields_bert(
 def main() -> None:
     import argparse
 
-    parser = argparse.ArgumentParser(description="Build DS300 demo artifacts and BERT-base-uncased embeddings.")
+    parser = argparse.ArgumentParser(description="Build DS300 demo artifacts and dense embeddings (BERT + SPECTER2).")
     parser.add_argument(
         "--embeddings-only",
         action="store_true",
-        help="Reuse existing paper_corpus.jsonl, conference_train_pool.jsonl, conference_catalog.json, demo_examples.json and only rebuild BERT embeddings.",
+        help="Reuse existing paper_corpus.jsonl, conference_train_pool.jsonl, conference_catalog.json, demo_examples.json and only rebuild dense embeddings.",
+    )
+    parser.add_argument(
+        "--encoder",
+        choices=["all", "bert", "specter2"],
+        default="all",
+        help="Which dense encoder(s) to build embeddings for (default: all).",
     )
     args = parser.parse_args()
 
@@ -233,6 +239,7 @@ def main() -> None:
 
     artifacts_dir = resolve_path(demo_dir, os.environ.get("DEMO_ARTIFACTS_DIR") or env.get("DEMO_ARTIFACTS_DIR") or "../_local/demo_artifacts")
     bert_model_path = cfg("BERT_MODEL_PATH", "../_local/models/bert-base-uncased")
+    specter2_model_path = cfg("SPECTER2_MODEL_PATH", "../_local/models/specter2_base")
     paper_corpus_path = cfg(
         "PAPER_CORPUS_PATH",
         "../data/processed/papers.jsonl",
@@ -296,9 +303,11 @@ def main() -> None:
             f"conf_catalog={len(conf_catalog_out)}, "
             f"demo_examples={len(examples_out)}"
         )
-        _build_bert_embeddings_and_manifest(
+        _build_dense_embeddings_and_manifest(
             artifacts_dir=artifacts_dir,
             bert_model_path=bert_model_path,
+            specter2_model_path=specter2_model_path,
+            encoder_choice=args.encoder,
             paper_corpus_rows=paper_corpus_rows,
             conf_train_rows=conf_train_rows,
             conf_catalog_out=conf_catalog_out,
@@ -519,9 +528,11 @@ def main() -> None:
     )
     print(f"  Wrote {len(examples_out)} examples; all 5 models present: {sum(1 for e in examples_out if len(e['available_models']) == 5)}/{len(examples_out)}")
 
-    _build_bert_embeddings_and_manifest(
+    _build_dense_embeddings_and_manifest(
         artifacts_dir=artifacts_dir,
         bert_model_path=bert_model_path,
+        specter2_model_path=specter2_model_path,
+        encoder_choice=args.encoder,
         paper_corpus_rows=paper_corpus_rows,
         conf_train_rows=conf_train_rows,
         conf_catalog_out=conf_catalog_out,
@@ -530,59 +541,89 @@ def main() -> None:
     )
 
 
-def _build_bert_embeddings_and_manifest(
+def _load_or_download_st_model(model_path: Path, hf_name: str, device: str):
+    from sentence_transformers import SentenceTransformer, models as st_models
+
+    if model_path.exists() and (model_path / "modules.json").exists():
+        return SentenceTransformer(str(model_path), device=device, model_kwargs={"local_files_only": True})
+    src_name = str(model_path) if model_path.exists() else hf_name
+    encoder = st_models.Transformer(src_name)
+    pool = st_models.Pooling(encoder.get_word_embedding_dimension(), pooling_mode="mean")
+    st = SentenceTransformer(modules=[encoder, pool], device=device)
+    try:
+        model_path.parent.mkdir(parents=True, exist_ok=True)
+        st.save(str(model_path))
+        print(f"  Saved SentenceTransformer cache to {model_path}")
+    except Exception as exc:
+        print(f"  Warning: could not save model cache to {model_path}: {exc}")
+    return st
+
+
+def _build_dense_embeddings_and_manifest(
     artifacts_dir: Path,
     bert_model_path: Path,
+    specter2_model_path: Path,
+    encoder_choice: str,
     paper_corpus_rows: List[Dict],
     conf_train_rows: List[Dict],
     conf_catalog_out: List[Dict],
     examples_out: List[Dict],
     t_start: float,
 ) -> None:
-    # [5/6] Precompute 6-field BERT-base-uncased dense embeddings (matches data/exp_b/ranking)
-    print(f"[5/6] Encoding 6-field BERT-base-uncased embeddings using {bert_model_path} ...")
     import torch
-    from sentence_transformers import SentenceTransformer, models as st_models
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    print(f"  Using device: {device}")
-    if bert_model_path.exists() and (bert_model_path / "modules.json").exists():
-        bert = SentenceTransformer(str(bert_model_path), device=device, model_kwargs={"local_files_only": True})
-    else:
-        src_name = str(bert_model_path) if bert_model_path.exists() else "google-bert/bert-base-uncased"
-        encoder = st_models.Transformer(src_name)
-        pool = st_models.Pooling(encoder.get_word_embedding_dimension(), pooling_mode="mean")
-        bert = SentenceTransformer(modules=[encoder, pool], device=device)
+    print(f"[5/6] Building 6-field dense embeddings (encoder={encoder_choice}, device={device}) ...")
 
-    print("  Encoding paper_corpus (4,210 papers × 6 fields) ...")
-    corpus_embs = encode_6fields_bert(bert, paper_corpus_rows)
-    np.savez_compressed(artifacts_dir / "corpus_bert_base_6fields.npz", **corpus_embs)
-
-    print("  Encoding conference_train_pool (602 papers × 6 fields) ...")
-    train_embs = encode_6fields_bert(bert, conf_train_rows)
-    np.savez_compressed(artifacts_dir / "conf_train_bert_base_6fields.npz", **train_embs)
-
-    # Compute 30 conference centroids strictly from the 602 train papers
-    print("  Computing 30 conference centroids from 602 train papers ...")
     cid_to_indices: Dict[str, List[int]] = defaultdict(list)
     for i, r in enumerate(conf_train_rows):
         cid_to_indices[r["conference_id"]].append(i)
 
-    dim = bert.get_sentence_embedding_dimension()
-    centroid_dict: Dict[str, np.ndarray] = {}
-    for field in FIELDS:
-        mat = np.zeros((len(conf_catalog_out), dim), dtype=np.float32)
-        src_mat = train_embs[field].astype(np.float32)
-        src_mask = train_embs[f"mask_{field}"]
-        for ci, c in enumerate(conf_catalog_out):
-            idxs = [i for i in cid_to_indices.get(c["conference_id"], []) if src_mask[i]]
-            if idxs:
-                mean_vec = src_mat[idxs].mean(axis=0)
-                norm = np.linalg.norm(mean_vec)
-                if norm > 0:
-                    mat[ci] = mean_vec / norm
-        centroid_dict[field] = mat.astype(np.float16)
-    np.savez_compressed(artifacts_dir / "conf_centroids_bert_base.npz", **centroid_dict)
+    specs = []
+    if encoder_choice in ("all", "bert"):
+        specs.append(("bert_base", bert_model_path, "google-bert/bert-base-uncased"))
+    if encoder_choice in ("all", "specter2"):
+        specs.append(("specter2", specter2_model_path, "allenai/specter2_base"))
+
+    dim = 768
+    for tag, m_path, hf_name in specs:
+        print(f"  --- Encoder [{tag}]: {hf_name} (path={m_path}) ---")
+        model = _load_or_download_st_model(m_path, hf_name, device)
+        dim = model.get_sentence_embedding_dimension()
+
+        print(f"  Encoding paper_corpus ({len(paper_corpus_rows)} papers × 6 fields) ...")
+        corpus_embs = encode_6fields_bert(model, paper_corpus_rows)
+        np.savez_compressed(artifacts_dir / f"corpus_{tag}_6fields.npz", **corpus_embs)
+
+        print(f"  Encoding conference_train_pool ({len(conf_train_rows)} papers × 6 fields) ...")
+        train_embs = encode_6fields_bert(model, conf_train_rows)
+        np.savez_compressed(artifacts_dir / f"conf_train_{tag}_6fields.npz", **train_embs)
+
+        print(f"  Computing 30 conference centroids ({tag}) from {len(conf_train_rows)} train papers ...")
+        centroid_dict: Dict[str, np.ndarray] = {}
+        for field in FIELDS:
+            mat = np.zeros((len(conf_catalog_out), dim), dtype=np.float32)
+            src_mat = train_embs[field].astype(np.float32)
+            src_mask = train_embs[f"mask_{field}"]
+            for ci, c in enumerate(conf_catalog_out):
+                idxs = [i for i in cid_to_indices.get(c["conference_id"], []) if src_mask[i]]
+                if idxs:
+                    mean_vec = src_mat[idxs].mean(axis=0)
+                    norm = np.linalg.norm(mean_vec)
+                    if norm > 0:
+                        mat[ci] = mean_vec / norm
+            centroid_dict[field] = mat.astype(np.float16)
+        np.savez_compressed(artifacts_dir / f"conf_centroids_{tag}.npz", **centroid_dict)
+
+        del model
+        if device == "cuda":
+            torch.cuda.empty_cache()
+
+    available_encoders = []
+    if (artifacts_dir / "corpus_bert_base_6fields.npz").exists():
+        available_encoders.append("google-bert/bert-base-uncased")
+    if (artifacts_dir / "corpus_specter2_6fields.npz").exists():
+        available_encoders.append("allenai/specter2_base")
 
     # [6/6] Write manifest.json
     manifest = {
@@ -597,6 +638,7 @@ def _build_bert_embeddings_and_manifest(
         },
         "zero_leakage_verified": True,
         "embedding_model": "google-bert/bert-base-uncased",
+        "embedding_models": available_encoders,
         "embedding_dim": dim,
         "embedding_pooling": "mean",
         "embedding_device": device,

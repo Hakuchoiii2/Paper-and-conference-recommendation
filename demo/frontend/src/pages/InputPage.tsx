@@ -42,7 +42,7 @@ export function InputPage() {
       title?: string;
       abstract?: string;
       fromAnalysisId?: string;
-      embedding?: 'tfidf' | 'bert-base';
+      embedding?: 'tfidf' | 'bert-base' | 'specter2';
       mode?: AnalysisMode;
     } | null) || null;
 
@@ -52,10 +52,10 @@ export function InputPage() {
   const [exampleSearch, setExampleSearch] = useState<string>('');
   const [selectedExampleId, setSelectedExampleId] = useState<string>('');
   const [selectedModel, setSelectedModel] = useState<string>('');
-  const [selectedEmbedding, setSelectedEmbedding] = useState<'tfidf' | 'bert-base'>(() => {
+  const [selectedEmbedding, setSelectedEmbedding] = useState<'tfidf' | 'bert-base' | 'specter2'>(() => {
     if (navState?.embedding) return navState.embedding;
     const saved = localStorage.getItem('facetrec_embedding');
-    return saved === 'bert-base' || saved === 'tfidf' ? saved : 'tfidf';
+    return saved === 'bert-base' || saved === 'specter2' || saved === 'tfidf' ? saved : 'tfidf';
   });
   const [runMode, setRunMode] = useState<AnalysisMode>(() => {
     if (navState?.mode) return navState.mode;
@@ -70,7 +70,13 @@ export function InputPage() {
   });
   const [confMethod, setConfMethod] = useState<ConferenceRankingMethod>(() => {
     const saved = localStorage.getItem('facetrec_conf_method');
-    if (saved === 'fulltext_softmax' || saved === 'facet_first_top_m' || saved === 'adaptive_fusion') {
+    if (
+      saved === 'fulltext_softmax' ||
+      saved === 'paper_first_knn' ||
+      saved === 'facet_first_top_m' ||
+      saved === 'facet_first_venue_aligned' ||
+      saved === 'adaptive_fusion'
+    ) {
       return saved;
     }
     return 'fulltext_softmax';
@@ -528,17 +534,20 @@ export function InputPage() {
                 <select
                   id="embedding-select"
                   value={selectedEmbedding}
-                  onChange={(e) => setSelectedEmbedding(e.target.value as 'tfidf' | 'bert-base')}
+                  onChange={(e) => setSelectedEmbedding(e.target.value as 'tfidf' | 'bert-base' | 'specter2')}
                   className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800 shadow-2xs focus:border-blue-500 focus:outline-none"
                 >
                   <option value="tfidf">TF-IDF (Mặc định - Nhanh)</option>
                   <option value="bert-base">BERT-base-uncased (768d)</option>
+                  <option value="specter2">SPECTER2 (768d - Khoa học)</option>
                 </select>
 
                 <div className="min-h-5 text-[11px] leading-snug text-slate-500">
-                  {selectedEmbedding === 'bert-base'
-                    ? 'Dense vector 768d (google-bert/bert-base-uncased)'
-                    : 'So khớp từ vựng nhanh tức thì'}
+                  {selectedEmbedding === 'specter2'
+                    ? 'Scientific encoder 768d (allenai/specter2_base, mean pooling)'
+                    : selectedEmbedding === 'bert-base'
+                      ? 'Dense vector 768d (google-bert/bert-base-uncased)'
+                      : 'So khớp từ vựng nhanh tức thì'}
                 </div>
               </div>
 
@@ -628,16 +637,22 @@ export function InputPage() {
                   className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800 shadow-2xs focus:border-blue-500 focus:outline-none"
                 >
                   <option value="fulltext_softmax">Full-text temp_softmax (Toàn văn — Mặc định)</option>
-                  <option value="facet_first_top_m">Facet-First Top-m (5-Facet theo hội nghị)</option>
-                  <option value="adaptive_fusion">Coverage-Aware Adaptive Fusion (Toàn văn + 5-Facet)</option>
+                  <option value="paper_first_knn">Paper-First Sum-kNN (5-Facet cấp bài, k=25)</option>
+                  <option value="facet_first_top_m">Facet-First Top-m (Locked Exp B, m=3)</option>
+                  <option value="facet_first_venue_aligned">Facet-First Top-m (Venue-Aligned 0.20×5)</option>
+                  <option value="adaptive_fusion">Adaptive Fusion (β=0.3) [Tham chiếu lai]</option>
                 </select>
 
                 <div className="min-h-5 text-[11px] leading-snug text-slate-500">
                   {confMethod === 'fulltext_softmax'
                     ? 'Top-30 láng giềng toàn văn, softmax τ = 0.02 trên 602 bài Train'
-                    : confMethod === 'facet_first_top_m'
-                      ? 'Top-3 bài/hội nghị theo từng facet · Problem 0.40 · Task 0.20 · Method 0.20 · Dataset 0.10 · Contribution 0.10'
-                      : 'Dung hợp z-score Full-text (k = 30, τ = 0.02) + Facet-First Top-3 (β = 0.3) theo độ phủ facet'}
+                    : confMethod === 'paper_first_knn'
+                      ? 'Chấm 5-Facet từng bài trước (0.40/0.20/0.20/0.10/0.10) → cộng Top-25 bài theo hội nghị'
+                      : confMethod === 'facet_first_top_m'
+                        ? 'Top-3 bài/hội nghị theo từng facet · Problem 0.40 · Task 0.20 · Method 0.20 · Dataset 0.10 · Contribution 0.10'
+                        : confMethod === 'facet_first_venue_aligned'
+                          ? 'Top-3 bài/hội nghị theo từng facet · 0.20 × 5 (tối ưu 5-Fold CV & Intra-Discipline)'
+                          : '[Tham chiếu lai] Dung hợp z-score Full-text (k = 30, τ = 0.02) + Facet-First Top-3 (β = 0.3)'}
                 </div>
               </div>
             </div>

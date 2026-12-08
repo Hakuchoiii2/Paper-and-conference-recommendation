@@ -9,7 +9,9 @@ AnalysisSource = Literal["live", "cache", "precomputed"]
 PaperRankingMethod = Literal["whole_text", "equal_facets", "weighted_facets"]
 ConferenceRankingMethod = Literal[
     "fulltext_softmax",
+    "paper_first_knn",
     "facet_first_top_m",
+    "facet_first_venue_aligned",
     "adaptive_fusion",
     # Backward-compatible aliases (normalized in backend)
     "whole_text_knn",

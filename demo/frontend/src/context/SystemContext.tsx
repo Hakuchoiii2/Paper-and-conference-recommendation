@@ -13,7 +13,7 @@ import type {
   RuntimeStatus,
 } from '../types/api';
 
-export type ExploreEmbeddingModel = 'bert-base' | 'tfidf';
+export type ExploreEmbeddingModel = 'bert-base' | 'specter2' | 'tfidf';
 
 interface SystemContextValue {
   baseUrl: string;
@@ -49,7 +49,7 @@ export function SystemProvider({ children }: { children: React.ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [exploreEmbedding, setExploreEmbeddingState] = useState<ExploreEmbeddingModel>(() => {
     const saved = localStorage.getItem('facetrec_explore_embedding');
-    return saved === 'tfidf' || saved === 'bert-base' ? saved : 'tfidf';
+    return saved === 'tfidf' || saved === 'bert-base' || saved === 'specter2' ? saved : 'tfidf';
   });
   const [explorePaperMethod, setExplorePaperMethodState] = useState<PaperRankingMethod>(() => {
     const saved = localStorage.getItem('facetrec_explore_paper_method');
@@ -59,7 +59,13 @@ export function SystemProvider({ children }: { children: React.ReactNode }) {
   });
   const [exploreConfMethod, setExploreConfMethodState] = useState<ConferenceRankingMethod>(() => {
     const saved = localStorage.getItem('facetrec_explore_conf_method');
-    if (saved === 'fulltext_softmax' || saved === 'facet_first_top_m' || saved === 'adaptive_fusion') {
+    if (
+      saved === 'fulltext_softmax' ||
+      saved === 'paper_first_knn' ||
+      saved === 'facet_first_top_m' ||
+      saved === 'facet_first_venue_aligned' ||
+      saved === 'adaptive_fusion'
+    ) {
       return saved;
     }
     return 'fulltext_softmax';
