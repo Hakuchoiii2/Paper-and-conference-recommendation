@@ -650,7 +650,7 @@ def query_metrics(ranked_ids: list[str], qrels: dict[str, int], cutoffs=(5, 10, 
         ideal_dcg = _dcg(ideal, k)
         result[f"ndcg@{k}"] = _dcg(gains, k) / ideal_dcg if ideal_dcg > 0 else None
         relevant = sum(pid in positives for pid in retrieved)
-        result[f"precision@{k}"] = relevant / k if k else None
+        result[f"precision@{k}"] = relevant / k if k and positives else None
         result[f"recall@{k}"] = relevant / len(positives) if positives else None
         if k == 10:
             result["judged_coverage@10"] = (
@@ -665,7 +665,7 @@ def query_metrics(ranked_ids: list[str], qrels: dict[str, int], cutoffs=(5, 10, 
             ) / denominator
             if denominator else None
         )
-    first_positive = next((rank for rank, pid in enumerate(ranked_ids[:100], 1) if pid in positives), None)
+    first_positive = next((rank for rank, pid in enumerate(judged_ranking[:100], 1) if pid in positives), None)
     result["mrr@100"] = (1 / first_positive) if first_positive else (0.0 if positives else None)
     return result
 
@@ -1177,16 +1177,30 @@ def run(
                     "metrics": query_metrics([candidate["paper_id"] for candidate in row["ranking"]], qrels),
                 })
 
-        model_dir = output_dir / model_name / split
         for method, rows in output_by_method.items():
             if not rows:
                 continue
-            full_path = model_dir / f"{method.lower()}_full.jsonl"
-            top_path = model_dir / f"{method.lower()}_top100.jsonl"
-            _write_jsonl(full_path, rows)
-            _write_jsonl(top_path, [
-                {**row, "ranking": row["ranking"][:100]} for row in rows
-            ])
+            artifacts_by_split = {}
+            for output_split in output_splits:
+                split_rows = [row for row in rows if row["split"] == output_split]
+                if not split_rows:
+                    continue
+                model_dir = output_dir / model_name / output_split
+                full_path = model_dir / f"{method.lower()}_full.jsonl"
+                top_path = model_dir / f"{method.lower()}_top100.jsonl"
+                per_query_path = model_dir / f"{method.lower()}_per_query_metrics.jsonl"
+                _write_jsonl(full_path, split_rows)
+                _write_jsonl(top_path, [
+                    {**row, "ranking": row["ranking"][:100]} for row in split_rows
+                ])
+                _write_jsonl(per_query_path, [
+                    row for row in metric_rows[method] if row["split"] == output_split
+                ])
+                artifacts_by_split[output_split] = {
+                    "full_ranking": str(full_path.relative_to(output_dir)),
+                    "top100": str(top_path.relative_to(output_dir)),
+                    "per_query_file": str(per_query_path.relative_to(output_dir)),
+                }
             all_per_query.extend(metric_rows[method])
             by_split_target = defaultdict(list)
             for metric_row in metric_rows[method]:
@@ -1215,13 +1229,15 @@ def run(
                 }
             config_summaries[f"{model_name}/{method}"] = {
                 "metrics_by_split": split_summaries,
-                "per_query_file": str((model_dir / f"{method.lower()}_per_query_metrics.jsonl").relative_to(output_dir)),
+                "artifacts_by_split": artifacts_by_split,
+                **({"per_query_file": artifacts_by_split[split]["per_query_file"]}
+                   if split != "all" else {}),
             }
-            _write_jsonl(model_dir / f"{method.lower()}_per_query_metrics.jsonl", metric_rows[method])
             manifest["runs"].append({
                 "model": model_name, "method": method,
-                "queries": len(rows), "full_ranking": str(full_path.relative_to(output_dir)),
-                "top100": str(top_path.relative_to(output_dir)),
+                "queries": len(rows), "artifacts_by_split": artifacts_by_split,
+                **({key: artifacts_by_split[split][key] for key in ("full_ranking", "top100")}
+                   if split != "all" else {}),
                 "candidate_count_mean": sum(row["candidate_count"] for row in rows) / len(rows),
                 "facet_fallback_rate_mean": (
                     sum(row["facet_fallback_rate"] for row in rows) / len(rows)

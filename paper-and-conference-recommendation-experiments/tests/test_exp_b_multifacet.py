@@ -81,7 +81,11 @@ class MultifacetRankingChecks(unittest.TestCase):
         zero_positive = multifacet.query_metrics(["b", "d"], {"b": 1, "d": 0}, (3,))
         self.assertIsNone(zero_positive["recall@3"])
         self.assertIsNone(zero_positive["mrr@100"])
-        self.assertEqual(zero_positive["precision@3"], 0)
+        self.assertIsNone(zero_positive["precision@3"])
+
+    def test_mrr_masks_nulls_before_cutoff_and_position(self):
+        metrics = multifacet.query_metrics(["unjudged"] * 101 + ["positive"], {"positive": 3})
+        self.assertEqual(metrics["mrr@100"], 1.0)
 
     def test_weight_grid_matches_documented_simplex_size_and_sums(self):
         candidates = multifacet._weight_grid(10)

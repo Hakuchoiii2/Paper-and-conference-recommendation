@@ -52,6 +52,61 @@ model registry hoặc cache checkpoint tương ứng.
 
 ## Chạy
 
+### Chuyển kết quả reviewer thành release
+
+`export_reviewed.py` nhận `reviewed_pairs.json` theo contract trong
+`docs/prompts/exp_b_v2_reviewer.md`. Script dùng Python standard library, không
+cần encoder hay scikit-learn. Chạy từ thư mục gốc experiments:
+
+```powershell
+python .\data\exp_b\multifacet_v1\export_reviewed.py `
+  --reviewed .\data\exp_b\ground_truth_generation_v2\reviewed\reviewed_pairs.json `
+  --dataset-id exp_b_multifacet_release_001
+```
+
+Mặc định đọc selected queries trong `ground_truth_generation_v2/output/`, corpus
+`data_preparation/input/papers.jsonl` và silver
+`data_preparation/output/validated_silver.jsonl`. Dùng `--selected-queries`,
+`--papers`, `--silver` nếu các nguồn đã khóa nằm nơi khác. Tên `source` trong
+evidence phải khớp tên file corpus/silver được truyền vào. Script kiểm tra exact
+excerpts, sáu nhãn/assessment, decision codes, anchor evidence và đủ mọi cặp
+query–corpus trừ chính bài mốc. Script không gọi LLM hay sửa nhãn reviewer.
+Không có file reviewer thực tế thì chưa tạo release.
+
+Nếu đã xác nhận bản trùng cần loại, truyền `--exclusions exclusions.json` với
+object dạng `{"Q0001": ["P000002"]}`; key là query_id, hoặc paper_id nếu selected
+record không có query_id. Không tự suy đoán bản trùng và không giới hạn candidate
+theo độ đầy đủ facet. Mọi cặp còn lại đều phải có review; thiếu/trùng cặp sẽ dừng.
+
+Đầu ra là ba file `evaluation_queries.json`, `ground_truth.json` và
+`ideal_rankings_top100.json`, mặc định ngay trong thư mục này. Có thể chọn
+`--output` để tạo release riêng. Giữ đủ candidates và cả nhãn 0/null trong ground
+truth; evaluation/ideal chỉ gồm target có anchor assessable, ít nhất một nhãn
+khác null và ít nhất một relevance > 0. Các lý do loại nằm trong
+`evaluation_queries.json -> eligibility`. Relevance = 1 vẫn đủ tính nDCG, nhưng
+Precision/Recall/MAP/MRR là null nếu không có relevance >= 2.
+
+Ideal xếp nhãn giảm dần, paper_id tăng dần, tối đa 100 bài và có SHA-256 của
+ground truth. Ba file được validate bằng loader ranking trong staging trước
+khi publish. Mặc định từ chối ghi đè; `--overwrite` cho phép thay release hiện có.
+`corpus_snapshot_id` mặc định suy từ hash corpus, hoặc truyền `--snapshot-id`.
+Ground truth lưu đường dẫn/hash các nguồn và tham chiếu reviewer gốc để tra
+provenance; giữ nguyên các nguồn này sau khi export. Exporter không copy corpus
+hay đổi nguồn facet mặc định của ranking.
+
+Với các nguồn mặc định trên, chạy ranking bằng đúng corpus/silver đã review:
+
+```powershell
+python .\data\exp_b\multifacet_v1\ranking\run.py --check-only `
+  --papers .\data\exp_b\data_preparation\input\papers.jsonl `
+  --facets .\data\exp_b\data_preparation\output\validated_silver.jsonl
+python .\data\exp_b\multifacet_v1\ranking\run.py --split all `
+  --papers .\data\exp_b\data_preparation\input\papers.jsonl `
+  --facets .\data\exp_b\data_preparation\output\validated_silver.jsonl
+```
+
+### Ranking
+
 Chạy các lệnh sau từ thư mục gốc
 `paper-and-conference-recommendation-experiments`:
 
@@ -80,6 +135,10 @@ python .\data\exp_b\multifacet_v1\ranking\run.py --split dev `
 Để retune trên DEV sau khi đổi input/checkpoint, thêm `--tune-on-dev`. Chạy lại
 một split đã có ranking cần `--overwrite`; mặc định runner từ chối ghi đè.
 Không tune theo test score.
+
+`--split all` ghi ranking và per-query metrics vào hai thư mục `dev/` và
+`test/` riêng. Aggregate/manifest cấp run có `artifacts_by_split` trỏ tới các
+file đó. Chạy lại có ranking ở một trong hai split cũng cần `--overwrite`.
 
 ## Đầu ra
 
