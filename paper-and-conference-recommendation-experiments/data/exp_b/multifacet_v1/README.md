@@ -67,11 +67,13 @@ python .\data\exp_b\multifacet_v1\export_reviewed.py `
 Mặc định đọc selected queries trong `ground_truth_generation_v2/output/`, corpus
 `data_preparation/input/papers.jsonl` và silver
 `data_preparation/output/validated_silver.jsonl`. Dùng `--selected-queries`,
-`--papers`, `--silver` nếu các nguồn đã khóa nằm nơi khác. Tên `source` trong
-evidence phải khớp tên file corpus/silver được truyền vào. Script kiểm tra exact
-excerpts, sáu nhãn/assessment, decision codes, anchor evidence và đủ mọi cặp
-query–corpus trừ chính bài mốc. Script không gọi LLM hay sửa nhãn reviewer.
-Không có file reviewer thực tế thì chưa tạo release.
+`--papers`, `--silver` nếu các nguồn đã khóa nằm nơi khác.
+Dẫn chứng của reviewer (`query_evidence` và `candidate_evidence`) chỉ để audit,
+không nằm trong input ranking. Thiếu dẫn chứng, diễn giải khác nguyên văn hoặc
+chưa xác minh không chặn xuất. Script vẫn kiểm tra sáu nhãn, decision, split,
+facet có dữ liệu và độ đầy đủ của các cặp. Nếu có sẵn quyết định assessability
+của bài mốc thì giữ nguyên; nếu không có bản ghi bài mốc, xác định theo corpus
+và facet đã kiểm duyệt. Không gọi LLM, không đổi điểm, giữ riêng 0 và null.
 
 Nếu đã xác nhận bản trùng cần loại, truyền `--exclusions exclusions.json` với
 object dạng `{"Q0001": ["P000002"]}`; key là query_id, hoặc paper_id nếu selected

@@ -109,9 +109,9 @@ class ReviewedReleaseChecks(unittest.TestCase):
                     self.export()
                 self.assertFalse(self.output.exists())
 
-    def test_rejects_invalid_labels_decisions_evidence_and_anchor_claims(self):
+    def test_rejects_invalid_labels_decisions_and_anchor_claims(self):
         original = copy.deepcopy(self.data)
-        for case in ("bool_label", "bad_decision", "invented_quote", "anchor_false", "split", "anchor_missing"):
+        for case in ("bool_label", "bad_decision", "anchor_false", "split", "anchor_missing"):
             with self.subTest(case=case):
                 self.data = copy.deepcopy(original)
                 pair = self.data["pairs"][0]
@@ -119,8 +119,6 @@ class ReviewedReleaseChecks(unittest.TestCase):
                     pair["relevance"]["overall"] = True
                 elif case == "bad_decision":
                     pair["assessments"]["overall"]["decision"] = "disagreement_resolved"
-                elif case == "invented_quote":
-                    pair["assessments"]["overall"]["candidate_evidence"]["excerpt"] = "invented text"
                 elif case == "anchor_false":
                     self.data["anchor_target_evidence"][0]["targets"]["overall"]["assessable"] = False
                 elif case == "split":
@@ -130,6 +128,72 @@ class ReviewedReleaseChecks(unittest.TestCase):
                 self.save_reviewed()
                 with self.assertRaises(ValueError):
                     self.export()
+
+
+    def test_reviewer_evidence_is_not_an_export_input(self):
+        self.export()
+        original_truth = json.loads((self.output / "ground_truth.json").read_text())
+        original_eval = (self.output / "evaluation_queries.json").read_bytes()
+        del self.data["pairs"][0]["assessments"]["overall"]["query_evidence"]
+        self.data["pairs"][0]["assessments"]["overall"]["candidate_evidence"] = {
+            "excerpt": "A paraphrase, not a verbatim quotation", "source": "unmatched", "field": "prose"
+        }
+        self.data["anchor_target_evidence"][0]["targets"]["overall"].pop("query_evidence")
+        self.save_reviewed()
+        self.export(overwrite=True)
+        converted = json.loads((self.output / "ground_truth.json").read_text())
+        self.assertEqual(converted["queries"], original_truth["queries"])
+        self.assertEqual((self.output / "evaluation_queries.json").read_bytes(), original_eval)
+        self.assertEqual(converted["annotation"]["reviewer_evidence_policy"], "audit_only_not_validated")
+
+    def test_anchor_evidence_records_are_optional(self):
+        self.data.pop("anchor_target_evidence")
+        self.save_reviewed()
+        self.assertEqual(self.export()["evaluation_queries"], 8)
+        release = ranking.load_release(self.output)
+        candidates = release["truth_queries"]["QDEV"]["candidates"]
+        self.assertTrue(all(row["relevance"]["dataset"] is None for row in candidates))
+        self.assertTrue(all(row["relevance"]["contribution"] == 0 for row in candidates))
+
+
+
+    def test_accepts_disagreement_worker_output_and_preserves_grades(self):
+        self.data["schema_version"] = "exp_b_disagreements_v2"
+        self.data["label_source"] = "agreement_rule_or_api"
+        self.data.pop("anchor_target_evidence")
+        for pair in self.data["pairs"]:
+            for target in ranking.TARGETS:
+                pair["assessments"][target] = {
+                    "decision": "agreement_retained", "origin": "automatic"
+                }
+        pair = self.data["pairs"][0]
+        pair["judge_b_relevance"]["overall"] = 0
+        pair["assessments"]["overall"] = {
+            "decision": "disagreement_resolved", "origin": "api",
+            "score": 3, "reason": "Compared both sources"
+        }
+        pair["judge_b_relevance"]["dataset"] = 0
+        pair["assessments"]["dataset"] = {
+            "decision": "disagreement_resolved", "origin": "missing_silver",
+            "reason": "No audited dataset facet"
+        }
+        self.save_reviewed()
+        self.export()
+        truth = ranking.load_release(self.output)["truth_queries"]["QDEV"]["candidates"][0]
+        self.assertEqual(truth["relevance"], pair["relevance"])
+        annotation = json.loads((self.output / "ground_truth.json").read_text())["annotation"]
+        self.assertEqual(annotation["label_source"], "agreement_rule_or_api")
+        self.assertEqual(annotation["reviewed_schema_version"], "exp_b_disagreements_v2")
+        for side in ("relevance", "judge_a_relevance", "judge_b_relevance"):
+            pair[side]["dataset"] = 0
+        pair["assessments"]["dataset"] = {"decision": "agreement_retained", "origin": "automatic"}
+        self.save_reviewed()
+        result = self.export(overwrite=True)
+        self.assertEqual(result["retained_automatic_labels_without_facet"], {"anchor": 1, "candidate": 1})
+        release = ranking.load_release(self.output)
+        self.assertEqual(release["truth_queries"]["QDEV"]["candidates"][0]["relevance"]["dataset"], 0)
+        self.assertTrue(all(q["target_facet"] != "dataset" for q in release["eval_queries"]))
+
 
     def test_explicit_duplicate_exclusions_define_candidate_universe(self):
         self.data["pairs"] = [pair for pair in self.data["pairs"]

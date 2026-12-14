@@ -22,13 +22,16 @@ Read the five attached files:
 4. `judge_a.json`: the complete output of independent worker A using the companion worker prompt.
 5. `judge_b.json`: the complete output of independent worker B using the same prompt and source files.
 
-Use explicit attachment labels to identify A/B if their filenames differ. Do not infer roles from upload order. Source files are JSONL; worker outputs are JSON objects with `schema_version` and `pairs` as specified in the worker prompt.
+Use explicit attachment labels to identify A/B if their filenames differ. Do not infer roles from upload order. Source files are JSONL; worker outputs are JSON objects with `schema_version` and `pairs` in either of these formats:
+
+- Full exp_b_multifacet_v1 requires six labels and six assessments per pair.
+- Compact exp_b_multifacet_compact_v2 requires six labels per pair. Pair notes and file-level source_issues are optional. For the current export A is GPT-5.6-luna.json and B is Gemini-3.1.json. Missing notes and validation warnings provide no scientific evidence. Reassess from the sources even when neither worker gives a reason. Keep the full reviewer output contract below.
 
 Match selected records to the corpus by exact `paper_id`. Read the five facet strings from matching audited silver records and original title/abstract from the corpus. Silver takes precedence over copied facets in selected_queries. Use a supplied selected-record `query_id` when present; otherwise use its canonical `paper_id` as query_id, consistently with the worker prompt. `query_paper_id` is always the selected record's canonical paper_id. Preserve the supplied split. Do not invent query IDs or splits.
 
 The expected pairs consist of every selected query against every corpus paper except itself and query duplicates explicitly identified for exclusion in the supplied data. Do not infer duplicate exclusions from similarity alone. With N unique corpus records and no additional declared exclusions, expect N−1 candidates per query. Neither selected-query membership nor facet completeness restricts the candidate corpus.
 
-Join both worker outputs by `(query_id, paper_id)`, independently of their row order. Validate readable source files, unique source IDs, presence of all selected queries in the corpus, exact expected pair coverage in both outputs, no duplicate pairs, matching query_paper_id/split, and six valid labels and assessments per pair. Labels must be integers 0–3 or JSON null. Verify quoted worker evidence against the source. Correct unsupported interpretations during review; malformed annotations or fabricated/nonmatching quotes must first be repaired.
+Join both worker outputs by `(query_id, paper_id)`, independently of their row order. Validate readable source files, unique source IDs, presence of all selected queries in the corpus, exact expected pair coverage in both outputs, no duplicate pairs, matching query_paper_id/split, and six valid labels per pair. Require worker assessments only for full v1. Reject unknown schemas. Labels must be integers 0–3 or JSON null. Verify quoted worker evidence against the source. Correct unsupported interpretations during review; malformed annotations or fabricated/nonmatching quotes must first be repaired.
 
 If files are missing, ambiguous, malformed or inconsistent, return only `{"error":{"type":"invalid_input","details":["<file, pair, criterion and issue>"]}}`. A missing annotation is not 0 or null. Empty/null source title/abstract may represent absent evidence; a missing required field or invalid type is an input error. Do not fabricate source text.
 
@@ -60,6 +63,16 @@ Assess the six criteria independently:
 Different domains/tasks can share a highly similar method. A shared problem does not imply a shared method or dataset. Do not cap facet labels by overall/problem/task, calculate overall from facets, require identical dataset names for every positive dataset score, or reward shared keywords/model names without substantive evidence. Shared generic claims of improved performance alone do not establish contribution similarity. Citation utility can support overall where text establishes it, but is not an extra label. Never infer dataset identity from domain or architecture.
 
 Use 0 for an evidenced absence of relevance and null for insufficient evidence. Null is not an unresolved vote, execution failure or missing annotation. If adjacent numeric grades remain plausible but a comparison is supported, select the best-supported grade and explain the limitation. Do not impose a label distribution or positive quota.
+
+### Null handling for all six criteria
+
+First assess the query independently for each criterion. If unassessable, mark that target false and assign null across all its candidates for that criterion only. Otherwise check candidate evidence separately.
+
+- One null and one number: check whether both sides support comparison. Explain which evidence supports a numeric grade or which gap prevents it. Never default to the numeric proposal.
+- Two nulls: verify the gap independently. Assign a number if the sources support comparison.
+- Two numbers: override both with null if evidence is insufficient, including when both workers chose 0.
+
+For every final null, identify query, candidate or both in the reason, name the missing field or unresolved contradiction, and retain available excerpts. For conflicting title and abstract, assess whether the paper can still be identified reliably. Record both conflicting excerpts in the reason and log the issue in source_issues. Do not propagate an overall conflict to independently supported facets. Missing worker labels, processing errors and absent reviewer decisions must be handled as errors, never as relevance nulls.
 
 ### 3. Review procedure
 

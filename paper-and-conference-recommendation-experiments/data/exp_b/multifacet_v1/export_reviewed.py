@@ -87,31 +87,21 @@ def export_release(reviewed_path: Path, selected_path: Path, papers_path: Path,
                  f"{qid}: invalid or duplicate excluded IDs")
 
     reviewed = _read_json(reviewed_path)
-    _require(reviewed.get("schema_version") == SCHEMA_VERSION
-             and reviewed.get("label_source") == "llm_assisted_reviewed",
-             "Reviewer schema_version/label_source does not match the reviewer contract")
+    reviewed_schema = reviewed.get("schema_version")
+    label_source = reviewed.get("label_source")
+    worker_format = (reviewed_schema, label_source) == ("exp_b_disagreements_v2", "agreement_rule_or_api")
+    _require(worker_format or (reviewed_schema, label_source) == (SCHEMA_VERSION, "llm_assisted_reviewed"),
+             "Reviewer schema_version/label_source does not match a supported reviewer contract")
+    anchor_records = reviewed.get("anchor_target_evidence", [])
     _require(isinstance(reviewed.get("pairs"), list)
-             and isinstance(reviewed.get("anchor_target_evidence"), list)
-             and isinstance(reviewed.get("source_issues"), list),
-             "Reviewer must contain pairs, anchor_target_evidence and source_issues arrays")
+             and isinstance(anchor_records, list)
+             and isinstance(reviewed.get("source_issues", []), list),
+             "Reviewer must contain pairs; optional anchor_target_evidence/source_issues must be arrays")
 
-    def check_evidence(value, pid: str, target: str, context: str, required: bool) -> None:
-        if value is None:
-            _require(not required, f"{context}: missing evidence")
-            return
-        _require(isinstance(value, dict), f"{context}: invalid evidence")
-        source, field, excerpt = (value.get(key) for key in ("source", "field", "excerpt"))
-        if source == papers_path.name and field in ("title", "abstract"):
-            text = papers[pid][field] or ""
-        elif source == silver_path.name and target in FACETS and field == f"facets.{target}":
-            text = silver.get(pid, {}).get("facets", {}).get(target) or ""
-        else:
-            raise ValueError(f"{context}: unexpected evidence source/field {source!r}/{field!r}")
-        _require(isinstance(excerpt, str) and bool(excerpt.strip()) and excerpt in text,
-                 f"{context}: evidence is not an exact source excerpt")
-
+    # Reviewer excerpts are audit metadata, not inputs to ranking.
+    # Keep explicit assessability decisions when provided.
     anchors = {}
-    for anchor in reviewed["anchor_target_evidence"]:
+    for anchor in anchor_records:
         _require(isinstance(anchor, dict), "Anchor evidence record must be an object")
         qid = anchor.get("query_id")
         _require(isinstance(qid, str) and qid in queries and qid not in anchors,
@@ -123,18 +113,29 @@ def export_release(reviewed_path: Path, selected_path: Path, papers_path: Path,
                  f"{qid}: anchor targets must contain all six keys")
         for target, info in targets.items():
             _require(isinstance(info, dict) and type(info.get("assessable")) is bool
-                     and "query_evidence" in info
                      and isinstance(info.get("reason"), str) and bool(info["reason"].strip()),
                      f"{qid}/{target}: invalid assessable/reason")
-            check_evidence(info.get("query_evidence"), pid, target,
-                           f"{qid}/{target}/anchor", info["assessable"])
             if target in FACETS and info["assessable"]:
                 _require(bool((silver.get(pid, {}).get("facets", {}).get(target) or "").strip()),
                          f"{qid}/{target}: assessable anchor has no audited facet")
         anchors[qid] = targets
-    _require(set(anchors) == set(queries), "Missing anchor_target_evidence for selected queries")
+    if anchor_records:
+        _require(set(anchors) == set(queries), "Incomplete anchor assessability records for selected queries")
+    else:
+        for qid, query in queries.items():
+            pid = query["query_paper_id"]
+            facets = silver.get(pid, {}).get("facets", {})
+            anchors[qid] = {
+                target: {
+                    "assessable": bool((facets.get(target) or "").strip()) if target in FACETS
+                    else any((papers[pid][field] or "").strip() for field in ("title", "abstract")),
+                    "reason": "Derived from frozen corpus and audited facets; no reviewer anchor records.",
+                }
+                for target in TARGETS
+            }
 
     pairs = {qid: {} for qid in queries}
+    retained_without_facet = {"anchor": 0, "candidate": 0}
     for pair in reviewed["pairs"]:
         _require(isinstance(pair, dict), "Reviewer pair must be an object")
         qid, pid = pair.get("query_id"), pair.get("paper_id")
@@ -155,19 +156,37 @@ def export_release(reviewed_path: Path, selected_path: Path, papers_path: Path,
             decision = ("disagreement_resolved" if a != b else
                         "agreement_retained" if a == grade else "agreement_corrected")
             info = assessments[target]
-            _require(isinstance(info, dict) and info.get("decision") == decision
-                     and {"query_evidence", "candidate_evidence"} <= set(info)
-                     and isinstance(info.get("reason"), str) and bool(info["reason"].strip()),
-                     f"{qid}/{pid}/{target}: invalid decision/reason")
-            _require(anchors[qid][target]["assessable"] or grade is None,
-                     f"{qid}/{pid}/{target}: unassessable anchor requires null relevance")
-            if target in FACETS and grade is not None:
-                _require(bool((silver.get(pid, {}).get("facets", {}).get(target) or "").strip()),
-                         f"{qid}/{pid}/{target}: candidate lacks audited facet; expected null")
-            check_evidence(info.get("query_evidence"), query["query_paper_id"], target,
-                           f"{qid}/{pid}/{target}/query", grade is not None)
-            check_evidence(info.get("candidate_evidence"), pid, target,
-                           f"{qid}/{pid}/{target}/candidate", grade is not None)
+            _require(isinstance(info, dict) and info.get("decision") == decision,
+                     f"{qid}/{pid}/{target}: invalid decision")
+            if worker_format and decision == "agreement_retained":
+                _require(info.get("origin") == "automatic",
+                         f"{qid}/{pid}/{target}: retained worker agreement must be automatic")
+            else:
+                _require(isinstance(info.get("reason"), str) and bool(info["reason"].strip()),
+                         f"{qid}/{pid}/{target}: invalid reason")
+                if worker_format:
+                    origin = info.get("origin")
+                    _require(decision == "disagreement_resolved",
+                             f"{qid}/{pid}/{target}: worker cannot change an agreement")
+                    if origin == "missing_silver":
+                        _require(target in FACETS and grade is None
+                                 and (not anchors[qid][target]["assessable"]
+                                      or not (silver.get(pid, {}).get("facets", {}).get(target) or "").strip()),
+                                 f"{qid}/{pid}/{target}: invalid missing-silver decision")
+                    else:
+                        _require(origin == "api" and "score" in info
+                                 and type(info["score"]) is type(grade) and info["score"] == grade,
+                                 f"{qid}/{pid}/{target}: invalid API result or score mismatch")
+            if grade is not None:
+                # The worker copies judge agreements before checking facet availability.
+                # Keep those labels in ground truth without making an unassessable anchor eligible.
+                retained = worker_format and decision == "agreement_retained"
+                if not anchors[qid][target]["assessable"]:
+                    _require(retained, f"{qid}/{pid}/{target}: unassessable anchor requires null relevance")
+                    retained_without_facet["anchor"] += 1
+                if target in FACETS and not (silver.get(pid, {}).get("facets", {}).get(target) or "").strip():
+                    _require(retained, f"{qid}/{pid}/{target}: candidate lacks audited facet; expected null")
+                    retained_without_facet["candidate"] += 1
         pairs[qid][pid] = pair["relevance"]
 
     truth_queries, evaluations, rankings, eligibility = [], [], [], []
@@ -212,8 +231,12 @@ def export_release(reviewed_path: Path, selected_path: Path, papers_path: Path,
         stage = Path(temporary)
         _write_json(stage / "ground_truth.json", {
             **common, "criteria": list(TARGETS), "label_scale": [0, 1, 2, 3],
-            "annotation": {"label_source": "llm_assisted_reviewed",
-                           "guideline_version": "exp_b_v2_reviewer_silver_primary",
+            "annotation": {"label_source": label_source,
+                           "reviewed_schema_version": reviewed_schema,
+                           "guideline_version": "exp_b_disagreements_v2" if worker_format
+                           else "exp_b_v2_reviewer_silver_primary",
+                           "reviewer_evidence_policy": "audit_only_not_validated",
+                           "retained_automatic_labels_without_facet": retained_without_facet,
                            "provenance_file": str(reviewed_path.resolve()), "sources": source_metadata},
             "queries": truth_queries,
         })
@@ -230,6 +253,7 @@ def export_release(reviewed_path: Path, selected_path: Path, papers_path: Path,
     return {"dataset_id": dataset_id, "anchors": len(queries),
             "candidate_pairs": sum(len(rows) for rows in pairs.values()),
             "evaluation_queries": len(evaluations),
+            "retained_automatic_labels_without_facet": retained_without_facet,
             "excluded_targets": sum(not row["eligible"] for row in eligibility)}
 
 
