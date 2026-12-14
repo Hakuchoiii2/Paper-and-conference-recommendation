@@ -1,18 +1,128 @@
-# ExpB | Gợi ý bài báo khoa học
+# Báo cáo tổng hợp ExpB – Từ xây dựng dữ liệu đến gợi ý bài báo khoa học
 
-14/12/2026 · reviewed_20261214 · run_001 · 24 cấu hình
+**Ngày 14/12/2026** · Bộ dữ liệu `reviewed_20261214` · Lần chạy `run_001` · [Bảng điểm Dev và Test](ExpB_20261214.csv)
 
-## Kết quả chính
+## 1. Mục tiêu và kết quả chính
 
-Cả ba mô hình đều chọn BO4 và BF4 trên Dev. Trên Test, Sentence-BERT đạt nDCG@10 cao nhất với BO1 (0.6975) và BF4 (0.5501). BF4 cải thiện có ý nghĩa thống kê so với BF1 ở TF-IDF và Sentence-BERT. Với SPECTER2, khoảng tin cậy vẫn chứa 0.
+ExpB xét hai nhu cầu của người đọc. Khi tìm bài liên quan **tổng thể** (BO), người đọc chỉ cung cấp một bài mốc. Khi tìm theo **khía cạnh** (BF), người đọc chọn thêm một tiêu chí, chẳng hạn tìm bài dùng cùng phương pháp dù nghiên cứu vấn đề khác. Thực nghiệm kiểm tra liệu thông tin trích xuất theo khía cạnh có giúp xếp đúng các bài liên quan lên đầu danh sách hay không.
 
-Dev có 14 truy vấn tổng thể và 72 cặp bài–khía cạnh. Test có 35 truy vấn tổng thể và 166 cặp. Macro là trung bình đều của năm khía cạnh.
+| Câu hỏi | Kết quả trên Test |
+|---|---|
+| Cấu hình nào có điểm tổng thể cao nhất? | Sentence-BERT BO1 đạt 0,6975 nDCG@10. BO4 được chọn trên Dev đạt 0,6925 với cùng mô hình. |
+| Bổ sung khía cạnh mục tiêu có giúp ích? | BF4 đứng đầu cả ba mô hình theo macro nDCG@10. Sentence-BERT BF4 đạt 0,5501 và vượt BF1 ở cả năm khía cạnh. |
+| Mức tăng có ổn định qua các bài mốc? | Khoảng tin cậy 95% của BF4 − BF1 nằm trên 0 với TF-IDF và Sentence-BERT. Với SPECTER2, khoảng này chứa 0. |
 
-BO1 dùng abstract, BO2 lấy trung bình đều năm khía cạnh, BO3 dùng trọng số và BO4 kết hợp abstract với các khía cạnh có trọng số.
+## 2. Xây dựng và kiểm tra dữ liệu bài báo
 
-BF1 dùng abstract, BF3 so sánh cùng khía cạnh, BF4 kết hợp BF1 và BF3, BF5 so sánh khía cạnh của truy vấn với abstract ứng viên. Tỷ trọng abstract trong BF4 là 70% với TF-IDF và 80% với hai mô hình còn lại.
+### 2.1. Nguồn và đơn vị dữ liệu
 
-## Overall · Test · N = 35
+Kho đầu vào gồm **4.210 bài** thuộc lĩnh vực công nghệ thông tin, trong đó 4.182 bài có nguồn CSFCube và 28 bài có nguồn SciFact. Mỗi bản ghi trong `papers.jsonl` có mã `paper_id`, tiêu đề, tóm tắt, năm và thông tin nguồn. Mã bài liên kết văn bản gốc với năm trường trích xuất trong `silver_facets.jsonl`. Các trường này gọi là *silver* vì chúng cần được kiểm tra trước khi sử dụng.
+
+| Khía cạnh | Câu hỏi dùng để phân biệt | Có nội dung (PRESENT) | Không được đề cập | Chưa rà soát | Thiếu nguồn |
+|---|---|---:|---:|---:|---:|
+| Problem | Bài báo giải quyết vấn đề gì? | 4.182 | 0 | 27 | 1 |
+| Task | Hệ thống cần thực hiện nhiệm vụ gì? | 3.921 | 78 | 210 | 1 |
+| Method | Tác giả sử dụng phương pháp nào? | 3.945 | 106 | 158 | 1 |
+| Dataset | Bài báo dùng bộ dữ liệu nào? | 2.145 | 1.902 | 162 | 1 |
+| Contribution | Đóng góp được nêu là gì? | 4.021 | 42 | 146 | 1 |
+
+Theo [báo cáo chất lượng dữ liệu](../../../data_preparation/output/data_quality_report.json), chỉ 50,95% số bài có trường Dataset ở trạng thái PRESENT. Có 1.902 bài được ghi nhận là không đề cập bộ dữ liệu. Một bài có thể sử dụng dữ liệu nhưng không nêu tên trong phần văn bản được cung cấp. Vì vậy, thiếu thông tin Dataset chưa đủ để kết luận hai bài dùng dữ liệu khác nhau.
+
+### 2.2. Kiểm tra các khía cạnh đã trích xuất
+
+1. Kiểm tra cấu trúc bản ghi, đối chiếu mã bài và tách văn bản nguồn thành câu.
+2. Mã hóa nội dung thành vector, tìm câu làm bằng chứng cho từng khía cạnh và kiểm tra mức độ phù hợp ngữ nghĩa bằng Qwen.
+3. Tổng hợp quyết định, chuyển các trường cần xem xét sang bước rà soát và hợp nhất điều chỉnh vào `validated_silver.jsonl`. [Nhật ký kiểm tra có hỗ trợ](../../../data_preparation/human_review/assisted_qc_summary.json) ghi nhận 1.572 mục, gồm 1.239 mục giữ nguyên, 311 mục sửa và 22 mục loại.
+4. Đối chiếu với bộ 400 bài tham chiếu, gồm 280 bài hiệu chỉnh và 120 bài đánh giá riêng. Đây là phép kiểm tra chất lượng dữ liệu trích xuất, tách biệt với tập Test xếp hạng ở phần 3.
+
+Sau hợp nhất, 3.843 bài có trạng thái đã xác thực, 367 bài còn cần rà soát và không có bài bị loại toàn bộ. Kho xếp hạng vẫn giữ 4.210 bài. [Đánh giá trên 120 bài](../../../data_preparation/evaluation/audit_evaluation_report.json) cho thấy bộ kiểm tra tự động bỏ sót 52 trường Dataset và 8 trường Problem bị đánh dấu thiếu căn cứ trong phép đối chiếu. Do đó, trạng thái đã qua xử lý chưa bảo đảm mọi trường đều chính xác.
+
+## 3. Chọn bài mốc và xây dựng nhãn liên quan
+
+### 3.1. Chọn 50 bài mốc
+
+[Báo cáo kiểm tra đầu vào](../../../ground_truth_generation_v2/output/data_validation_report.json) ghi nhận 4.210 bản ghi hợp lệ về cấu trúc. Trong đó 2.423 bài có đủ năm trường không rỗng, còn 1.787 bài không vào nhóm chọn bài mốc. Các bài này vẫn có thể là ứng viên.
+
+[Quy trình chọn bài](../../../ground_truth_generation_v2/output/query_selection_report.json) dùng all-MiniLM-L6-v2 với seed 42. Điểm tương đồng dùng 40% Problem, 30% Task và 30% Method. Mỗi lượt ưu tiên bài có độ tương đồng lớn nhất với nhóm đã chọn thấp nhất, đồng thời áp dụng ngưỡng dưới 0,75 để hạn chế các bài mốc quá giống nhau. Kết quả gồm **15 bài Dev và 35 bài Test**. Dev dùng để chọn trọng số, Test dùng để báo cáo kết quả sau khi khóa cấu hình.
+
+**Lưu ý về phiên bản.** Mã SHA-256 của tệp silver trong báo cáo chọn bài bắt đầu bằng `43c35ce8`, còn bản dùng cho cả ba mô hình xếp hạng bắt đầu bằng `c4c37506`. Hai tệp khác nhau ở mức byte. Điều kiện “đủ năm trường” thuộc bước chọn ban đầu. Khi xuất bộ đánh giá, chương trình kiểm tra lại từng tiêu chí theo dữ liệu đã rà soát.
+
+### 3.2. Tạo cặp và chấm điểm
+
+Với mỗi bài mốc, loại chính bài đó và ghép với **4.209 ứng viên** còn lại. Tổng cộng có 50 × 4.209 = **210.450 cặp có hướng**, gồm 63.135 cặp Dev và 147.315 cặp Test. Mỗi cặp có sáu trường nhãn, gồm Overall và năm khía cạnh. Overall được chấm riêng dựa trên văn bản gốc. Các khía cạnh dựa chủ yếu vào dữ liệu silver đã rà soát.
+
+**Chấm độc lập.** Worker A và worker B là hai lượt chạy độc lập của **GPT-5.6 Luna**, cùng sử dụng [prompt dành cho worker A/B](../../../../../docs/prompts/exp_b_v2_worker.md). Mỗi worker chấm độc lập sáu tiêu chí cho từng cặp dựa trên ba tệp đính kèm gồm `selected_queries.jsonl`, `validated_silver.jsonl` và `papers.jsonl`.
+
+**Phân xử nhãn.** Hệ thống ghép kết quả A và B theo mã truy vấn và mã ứng viên, giữ các nhãn đồng thuận và chuyển các trường hợp bất đồng cho **GPT-6.0 Luna** phân xử qua API theo [prompt dành cho reviewer](../../../../../docs/prompts/exp_b_v2_reviewer.md). Bản xuất ghi nhận nguồn nhãn `agreement_rule_or_api`. Đây là bộ nhãn tham chiếu có hỗ trợ của mô hình.
+
+| Nhãn | Diễn giải trong đánh giá |
+|---|---|
+| 3 | Rất liên quan |
+| 2 | Liên quan |
+| 1 | Liên quan yếu, vẫn đóng góp vào nDCG |
+| 0 | Đủ thông tin để đánh giá và được chấm không liên quan |
+| null | Không có nhãn dùng được cho tiêu chí này |
+
+**Kiểm tra bằng chứng.** [Đợt rà soát tự động](../../../ground_truth_generation_v2/reviewed/semantic_audit_20261214/summary.json) phân loại 16.761 đơn vị bằng chứng duy nhất. Có 10.347 mục khớp nguyên văn, 721 mục có dấu hiệu được hỗ trợ về ngữ nghĩa, 1.080 mục có khả năng mâu thuẫn và 4.613 mục cần xem xét thêm. [Lượt kiểm tra tiếp theo](../../../ground_truth_generation_v2/reviewed/semantic_audit_20261214/deep_followup/summary.json) còn 3.986 mục chưa phân giải trong nhóm 4.613 mục. Các con số này đếm bằng chứng, không thể suy ra trực tiếp số cặp bị chấm sai. Chương trình xuất giữ bằng chứng để kiểm tra riêng, không đưa chúng vào điểm xếp hạng.
+
+### 3.3. Từ cặp đã chấm đến truy vấn đủ điều kiện
+
+[Chương trình xuất dữ liệu](../../export_reviewed.py) kiểm tra mã bài, tập chia, tính đầy đủ của cặp và miền giá trị nhãn. Ba đầu ra gồm `ground_truth.json` lưu nhãn từng cặp, `evaluation_queries.json` lưu điều kiện đánh giá và `ideal_rankings_top100.json` lưu thứ hạng lý tưởng. Một bài mốc được đánh giá trên một tiêu chí khi có thể xác định tiêu chí đó ở bài mốc, có ứng viên được chấm và có ít nhất một nhãn lớn hơn 0.
+
+| Tiêu chí | Dev hợp lệ / 15 | Test hợp lệ / 35 | Test có nhãn ≥ 2 ở ít nhất một ứng viên | Lý do giảm số truy vấn Test |
+|---|---:|---:|---:|---|
+| Overall | 14 | 35 | 32 | Đủ 35 bài |
+| Problem | 15 | 35 | 30 | Đủ 35 bài |
+| Task | 14 | 35 | 31 | Đủ 35 bài |
+| Method | 15 | 34 | 30 | 1 bài mốc thiếu thông tin |
+| Dataset | 13 | 28 | 16 | 7 bài mốc thiếu thông tin, trong đó 2 bài cũng không có nhãn dương |
+| Contribution | 15 | 34 | 27 | 1 bài không có ứng viên đạt nhãn trên 0 |
+
+Như vậy, nhóm BF có **72 lượt đánh giá trên Dev và 166 lượt trên Test**. Một lượt là một cặp bài mốc–khía cạnh. 166 lượt Test đến từ 35 bài mốc, nên các lượt của cùng một bài có thể phụ thuộc nhau.
+
+## 4. Thiết kế thực nghiệm
+
+### 4.1. Biểu diễn và tính điểm
+
+[Mã xếp hạng](../../ranking/run.py) ghép **tiêu đề và tóm tắt** thành văn bản chung của mỗi bài. Gọi G là cosine giữa hai văn bản chung, Fᵢ là cosine giữa hai khía cạnh cùng loại i, và W = Σ wᵢFᵢ. Với BF, t là khía cạnh người đọc chọn. Ba mô hình gồm TF-IDF theo từ đơn, Sentence-BERT (`all-mpnet-base-v2`) và SPECTER2 (`allenai/specter2_base` với adapter `allenai/specter2`).
+
+| Mã | Cách xếp hạng | Điểm |
+|---|---|---|
+| BO1 | So sánh văn bản chung | G |
+| BO2 | Trung bình đều năm khía cạnh | Σ Fᵢ / 5 |
+| BO3 | Kết hợp năm khía cạnh theo trọng số | W |
+| BO4 | Kết hợp văn bản chung và năm khía cạnh | αG + (1 − α)W |
+| BF1 | Dùng lại thứ hạng BO1 và đánh giá theo nhãn của t | G |
+| BF3 | Chỉ so sánh khía cạnh mục tiêu | Fₜ |
+| BF4 | Kết hợp văn bản chung và khía cạnh mục tiêu | βG + (1 − β)Fₜ |
+| BF5 | So sánh khía cạnh t của bài mốc với văn bản chung của ứng viên | Cosine giữa hai biểu diễn này |
+
+Nếu một phía thiếu khía cạnh cần so sánh, BO2–BO4 và BF3–BF4 thay điểm của khía cạnh đó bằng G. BF5 quay về G khi bài mốc thiếu khía cạnh. Quy tắc thay thế này áp dụng khi **xếp hạng**. Nhãn null được xử lý riêng khi **đánh giá**.
+
+### 4.2. Trọng số được chọn trên Dev
+
+Lưới tìm kiếm gồm 1.001 bộ trọng số khía cạnh với bước 0,1. Hệ số α và β chạy từ 0 đến 1 với bước 0,1. BO3 và BO4 tối ưu riêng theo nDCG@10 tổng thể. BF4 tối ưu một β chung theo macro nDCG@10. Các bộ trọng số trong bảng lần lượt ứng với **Problem, Task, Method, Dataset, Contribution** và được ghi theo phần trăm.
+
+| Mô hình | BO3 (%) | BO4 (%) trong phần W | α | β | BO4 Dev | BF4 Dev |
+|---|---|---|---:|---:|---:|---:|
+| TF-IDF | 20 / 0 / 10 / 60 / 10 | 70 / 30 / 0 / 0 / 0 | 0,7 | 0,7 | 0,3005 | 0,2339 |
+| Sentence-BERT | 20 / 20 / 0 / 40 / 20 | 20 / 20 / 20 / 40 / 0 | 0,9 | 0,8 | 0,7082 | 0,5632 |
+| SPECTER2 | 30 / 30 / 0 / 20 / 20 | 0 / 40 / 0 / 30 / 30 | 0,8 | 0,8 | 0,5785 | 0,4902 |
+
+Ví dụ, khi tìm bài theo Method bằng Sentence-BERT BF4, điểm xếp hạng gồm 80% độ tương đồng văn bản chung và 20% độ tương đồng Method. Nếu hai điểm lần lượt là 0,50 và 0,95 thì điểm kết hợp là 0,59. Đây là ví dụ minh họa.
+
+### 4.3. Cách đọc các chỉ số
+
+- **nDCG@10** là chỉ số chính. Chương trình bỏ các ứng viên có nhãn null khỏi thứ hạng rồi lấy 10 ứng viên đầu còn lại. Ở vị trí r, nhãn g đóng góp (2ᵍ − 1) / log₂(r + 1). Tổng điểm được chia cho điểm của thứ hạng lý tưởng ở cùng ngưỡng. Nhãn 0 vẫn chiếm một vị trí.
+- **P@10, R@100, MAP@10 và MRR@100** dùng ngưỡng liên quan từ 2 trở lên. Chúng lần lượt đo tỷ lệ bài liên quan trong 10 vị trí, tỷ lệ bài liên quan được tìm thấy trong 100 vị trí, độ chính xác trung bình tại các vị trí liên quan và nghịch đảo thứ hạng của bài liên quan đầu tiên. Truy vấn không có nhãn ≥ 2 được bỏ qua với các chỉ số này. Vì vậy, Dataset có 28 truy vấn cho nDCG nhưng chỉ 16 cho các chỉ số nhị phân trên Test.
+- **Coverage@10** là tỷ lệ ứng viên có nhãn trong 10 vị trí ban đầu, trước khi loại null. Chỉ số này cho biết mức độ quan sát được của danh sách người dùng thực sự nhìn thấy.
+- **Macro** tính trung bình các truy vấn có điểm trong từng khía cạnh rồi lấy trung bình đều năm khía cạnh. Mỗi khía cạnh đóng góp 20% dù số truy vấn khác nhau. Với Sentence-BERT BF4, (0,6048 + 0,6431 + 0,4874 + 0,3769 + 0,6381) / 5 ≈ 0,5501.
+
+## 5. Kết quả của 24 cấu hình
+
+Các bảng giữ dấu chấm thập phân như tệp CSV. Chỉ cột Dev nDCG@10 dùng tập Dev. Các cột còn lại dùng Test. N là số lượt đánh giá đủ điều kiện cho nDCG. Trong các cột điểm xếp hạng, giá trị cao hơn là tốt hơn.
+
+### 5.1 Overall · Test · N = 35
 
 | Mô hình | Mã | Dev nDCG@10 | nDCG@10 | nDCG@100 | MAP@10 | P@10 | R@100 | MRR@100 | Coverage@10 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -29,7 +139,7 @@ BF1 dùng abstract, BF3 so sánh cùng khía cạnh, BF4 kết hợp BF1 và BF3
 | specter2 | BO3 | 0.5019 | 0.5575 | 0.5437 | 0.3718 | 0.4219 | 0.5683 | 0.6947 | 0.9743 |
 | specter2 | BO4 | 0.5785 | 0.6475 | 0.6389 | 0.5153 | 0.5125 | 0.6320 | 0.8154 | 0.9857 |
 
-## Facet Macro · Test · N = 166
+### 5.2 Trung bình năm khía cạnh · 166 lượt Test
 
 | Mô hình | Mã | Dev nDCG@10 | nDCG@10 | nDCG@100 | MAP@10 | P@10 | R@100 | MRR@100 | Coverage@10 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -46,7 +156,7 @@ BF1 dùng abstract, BF3 so sánh cùng khía cạnh, BF4 kết hợp BF1 và BF3
 | specter2 | BF4 | 0.4902 | 0.5192 | 0.5422 | 0.2751 | 0.2700 | 0.6009 | 0.5924 | 0.8249 |
 | specter2 | BF5 | 0.3626 | 0.3695 | 0.4084 | 0.1518 | 0.1754 | 0.4247 | 0.4306 | 0.8244 |
 
-## Problem · Test · N = 35
+### 5.3 Problem · Test · N = 35
 
 | Mô hình | Mã | Dev nDCG@10 | nDCG@10 | nDCG@100 | MAP@10 | P@10 | R@100 | MRR@100 | Coverage@10 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -63,7 +173,7 @@ BF1 dùng abstract, BF3 so sánh cùng khía cạnh, BF4 kết hợp BF1 và BF3
 | specter2 | BF4 | 0.4866 | 0.5896 | 0.6041 | 0.3803 | 0.4167 | 0.6209 | 0.8078 | 0.9714 |
 | specter2 | BF5 | 0.3345 | 0.4305 | 0.4535 | 0.2210 | 0.2500 | 0.4573 | 0.5361 | 0.9943 |
 
-## Task · Test · N = 35
+### 5.4 Task · Test · N = 35
 
 | Mô hình | Mã | Dev nDCG@10 | nDCG@10 | nDCG@100 | MAP@10 | P@10 | R@100 | MRR@100 | Coverage@10 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -80,7 +190,7 @@ BF1 dùng abstract, BF3 so sánh cùng khía cạnh, BF4 kết hợp BF1 và BF3
 | specter2 | BF4 | 0.5587 | 0.6014 | 0.6221 | 0.3865 | 0.3839 | 0.6389 | 0.7406 | 0.8857 |
 | specter2 | BF5 | 0.4465 | 0.4603 | 0.5064 | 0.2233 | 0.2581 | 0.5140 | 0.6010 | 0.8857 |
 
-## Method · Test · N = 34
+### 5.5 Method · Test · N = 34
 
 | Mô hình | Mã | Dev nDCG@10 | nDCG@10 | nDCG@100 | MAP@10 | P@10 | R@100 | MRR@100 | Coverage@10 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -97,7 +207,7 @@ BF1 dùng abstract, BF3 so sánh cùng khía cạnh, BF4 kết hợp BF1 và BF3
 | specter2 | BF4 | 0.3924 | 0.4229 | 0.4456 | 0.2116 | 0.2233 | 0.4614 | 0.4883 | 0.8912 |
 | specter2 | BF5 | 0.3019 | 0.3321 | 0.3488 | 0.1609 | 0.1567 | 0.3494 | 0.4867 | 0.8735 |
 
-## Dataset · Test · N = 28
+### 5.6 Dataset · Test · N = 28
 
 | Mô hình | Mã | Dev nDCG@10 | nDCG@10 | nDCG@100 | MAP@10 | P@10 | R@100 | MRR@100 | Coverage@10 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -114,7 +224,7 @@ BF1 dùng abstract, BF3 so sánh cùng khía cạnh, BF4 kết hợp BF1 và BF3
 | specter2 | BF4 | 0.4734 | 0.3920 | 0.4548 | 0.1306 | 0.1187 | 0.5419 | 0.3198 | 0.4643 |
 | specter2 | BF5 | 0.3348 | 0.3085 | 0.3642 | 0.0901 | 0.1125 | 0.3712 | 0.3020 | 0.5036 |
 
-## Contribution · Test · N = 34
+### 5.7 Contribution · Test · N = 34
 
 | Mô hình | Mã | Dev nDCG@10 | nDCG@10 | nDCG@100 | MAP@10 | P@10 | R@100 | MRR@100 | Coverage@10 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -131,9 +241,9 @@ BF1 dùng abstract, BF3 so sánh cùng khía cạnh, BF4 kết hợp BF1 và BF3
 | specter2 | BF4 | 0.5400 | 0.5904 | 0.5843 | 0.2665 | 0.2074 | 0.7416 | 0.6057 | 0.9118 |
 | specter2 | BF5 | 0.3954 | 0.3164 | 0.3689 | 0.0640 | 0.1000 | 0.4313 | 0.2272 | 0.8647 |
 
-## Chênh lệch nDCG@10 trên Test
+## 6. Kiểm định chênh lệch nDCG@10 trên Test
 
-Paired bootstrap 2.000 lần theo 35 bài truy vấn, giữ các khía cạnh của cùng một bài trong cùng mẫu. Khoảng tin cậy 95% được tính riêng cho từng so sánh.
+Paired bootstrap 2.000 lần với seed 42 theo 35 bài truy vấn, giữ các khía cạnh của cùng một bài trong cùng mẫu. Khoảng tin cậy 95% được tính riêng cho từng so sánh.
 
 | Mô hình | So sánh | Chênh lệch | Cận dưới | Cận trên |
 | --- | ---: | ---: | ---: | ---: |
@@ -144,6 +254,30 @@ Paired bootstrap 2.000 lần theo 35 bài truy vấn, giữ các khía cạnh c�
 | specter2 | BF4 − BF1 | +0.0060 | -0.0067 | +0.0196 |
 | specter2 | BO4 − BO1 | +0.0012 | -0.0131 | +0.0151 |
 
-## Giới hạn
+## 7. Phân tích độ nhạy khi bỏ Dataset
 
-Coverage@10 là tỷ lệ kết quả trong top 10 có nhãn đánh giá. Với Dataset, tỷ lệ này ở BF4 chỉ đạt 16,79% đến 46,43%. Cần thận trọng khi so sánh điểm trên khía cạnh này. Kiểm định trên so sánh phương pháp trong từng mô hình, chưa kiểm định giữa các mô hình.
+Dataset có tỷ lệ thiếu thông tin cao nhất. Để kiểm tra mức phụ thuộc vào khía cạnh này, bảng dưới lấy trung bình đều Problem, Task, Method và Contribution từ điểm Test chưa làm tròn. Trọng số vẫn giữ nguyên như khi chọn trên Dev với năm khía cạnh.
+
+| Mô hình | BF1 | BF3 | BF4 | BF5 |
+|---|---:|---:|---:|---:|
+| TF-IDF | 0.3233 | 0.2091 | **0.3588** | 0.2894 |
+| Sentence-BERT | 0.5737 | 0.3960 | **0.5933** | 0.4597 |
+| SPECTER2 | 0.5473 | 0.3254 | **0.5511** | 0.3848 |
+
+BF4 vẫn đứng đầu trên cả ba mô hình. Với TF-IDF, chênh lệch BF4 − BF1 giảm từ 0,0591 xuống khoảng 0,0355. Dataset đóng góp đáng kể vào mức tăng của TF-IDF. Kết quả bốn khía cạnh là phân tích bổ sung, chưa có kiểm định bootstrap riêng.
+
+## 8. Thảo luận và kết luận
+
+**Gợi ý tổng thể.** Trên Dev, BO4 dẫn đầu cả ba mô hình. Trên Test, BO4 tăng 0,0371 với TF-IDF, giảm 0,0049 với Sentence-BERT và tăng 0,0012 với SPECTER2 so với BO1. Cả ba khoảng tin cậy đều chứa 0. Nếu triển khai theo đúng lựa chọn Dev, Sentence-BERT BO4 đạt 0,6925. Mốc 0,6975 của BO1 là kết quả cao nhất quan sát được sau khi xem Test.
+
+**Gợi ý theo khía cạnh.** Thứ tự macro nDCG@10 là BF4 > BF1 > BF5 > BF3 trên cả ba mô hình. So với BF1, BF4 tăng tương đối 19,58% ở TF-IDF, 4,13% ở Sentence-BERT và 1,17% ở SPECTER2. Với SPECTER2, BF4 có macro MAP@10 và MRR@100 thấp hơn BF1. Việc chọn cấu hình vì thế phụ thuộc vào ưu tiên chất lượng cả danh sách hay vị trí bài liên quan đầu tiên.
+
+**Giới hạn.** Chỉ có 35 bài mốc Test. Việc chọn ban đầu yêu cầu đủ năm trường và ưu tiên sự đa dạng nên kết quả có thể khác khi người dùng cung cấp bài ít thông tin. Với Dataset, Coverage@10 của BF4 lần lượt là 16,79%, 32,14% và 46,43% cho TF-IDF, Sentence-BERT và SPECTER2. Khi bỏ qua nhãn null, một ứng viên ngoài 10 vị trí ban đầu có thể được tính vào nDCG@10. Do đó cần đọc điểm Dataset cùng độ phủ. Các khoảng tin cậy ở phần 6 so sánh phương pháp trong cùng mô hình, chưa kiểm định chênh lệch giữa các mô hình.
+
+**Kết luận.** Với nhu cầu tìm bài theo một khía cạnh, Sentence-BERT BF4 là lựa chọn có cơ sở tốt nhất trong lần chạy này. BF4 đứng đầu theo macro nDCG@10, cải thiện trên cả năm khía cạnh so với BF1 và vẫn dẫn đầu khi bỏ Dataset. Với gợi ý tổng thể, chưa đủ bằng chứng để khẳng định BO4 cải thiện so với BO1. Bước đánh giá tiếp theo nên ưu tiên rà soát nhãn còn thiếu ở đầu danh sách và mở rộng số bài mốc.
+
+## 9. Đối chiếu và tái lập
+
+[Hướng dẫn chạy](../../README.md) mô tả cách xuất dữ liệu và chạy xếp hạng. Để kiểm tra số liệu, dùng [CSV tổng hợp](ExpB_20261214.csv) với các khóa `model`, `method`, `split` và `target`. Tệp có 168 dòng dữ liệu, gồm 3 mô hình × 2 tập × (4 dòng BO + 4 phương pháp BF × 6 dòng gồm 5 khía cạnh và macro).
+
+Để chạy lại đúng phiên bản này, cần có bản dữ liệu đã khóa tại `multifacet_v1/releases/reviewed_20261214/` cùng `papers.jsonl` và `validated_silver.jsonl` khớp mã SHA-256. Các tệp cấu hình, kết quả từng truy vấn và kiểm định nằm trong `run_001/<mô hình>/` trên máy chạy. Bộ release và thư mục chạy được giữ cục bộ, nên chỉ tải CSV từ GitHub sẽ không đủ để tái lập toàn bộ quá trình.

@@ -25,7 +25,7 @@ Read the five attached files:
 Use explicit attachment labels to identify A/B if their filenames differ. Do not infer roles from upload order. Source files are JSONL; worker outputs are JSON objects with `schema_version` and `pairs` in either of these formats:
 
 - Full exp_b_multifacet_v1 requires six labels and six assessments per pair.
-- Compact exp_b_multifacet_compact_v2 requires six labels per pair. Pair notes and file-level source_issues are optional. For the current export A is GPT-5.6-luna.json and B is Gemini-3.1.json. Missing notes and validation warnings provide no scientific evidence. Reassess from the sources even when neither worker gives a reason. Keep the full reviewer output contract below.
+- Compact exp_b_multifacet_compact_v2 requires six labels per pair. Pair notes and file-level source_issues are optional. Both workers ran GPT-5.6 Luna independently. In this export, A is `GPT-5.6-luna-v1.json` and B is `GPT-5.6-luna-v2.json`. The filename for B is incorrect and does not identify the model used. Missing notes and validation warnings provide no scientific evidence. Reassess from the sources even when neither worker gives a reason. Keep the full reviewer output contract below.
 
 Match selected records to the corpus by exact `paper_id`. Read the five facet strings from matching audited silver records and original title/abstract from the corpus. Silver takes precedence over copied facets in selected_queries. Use a supplied selected-record `query_id` when present; otherwise use its canonical `paper_id` as query_id, consistently with the worker prompt. `query_paper_id` is always the selected record's canonical paper_id. Preserve the supplied split. Do not invent query IDs or splits.
 
