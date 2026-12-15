@@ -14,9 +14,9 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from scripts.conference_recommendation.baselines import FlatFacetKNNReranker, WholeTextKNNReranker
-from scripts.conference_recommendation.data_loader import FACET_KEYS, load_dataset
-from scripts.conference_recommendation.experiment_protocol import (
+from scripts.conference_recommendation.legacy.baselines import FlatFacetKNNReranker, WholeTextKNNReranker
+from scripts.conference_recommendation.legacy.data_loader import FACET_KEYS, load_dataset
+from scripts.conference_recommendation.legacy.experiment_protocol import (
     DEFAULT_FACETS,
     EXP_A_RAW_METRICS,
     FLAT_5_FACET_PRESETS,
@@ -30,18 +30,18 @@ from scripts.conference_recommendation.experiment_protocol import (
     main,
     numeric_list,
 )
-from scripts.conference_recommendation.feature_loader import (
+from scripts.conference_recommendation.legacy.feature_loader import (
     CustomCallableBackend,
     FacetFeatureStore,
     format_dense_facet_text,
     format_dense_whole_text,
 )
-from scripts.conference_recommendation.metrics import (
+from scripts.conference_recommendation.legacy.metrics import (
     VENUE_DISCIPLINE_MAP,
     classify_venue_tier,
     evaluate_predictions_detailed,
 )
-from scripts.conference_recommendation.ranking import (
+from scripts.conference_recommendation.legacy.ranking import (
     LOCKED_EXP_B_WEIGHTS,
     compute_active_weight_mass,
     compute_adaptive_fusion_scores,
@@ -53,9 +53,9 @@ from scripts.conference_recommendation.ranking import (
     rank_venues_temp_softmax,
     rerank_coarse_to_fine,
 )
-from scripts.conference_recommendation.report_experiments import write_exp_d_report, write_report
-from scripts.conference_recommendation.reranker import GatedFacetKNNReranker
-from scripts.conference_recommendation.significance import (
+from scripts.conference_recommendation.legacy.report_experiments import write_exp_d_report, write_report
+from scripts.conference_recommendation.legacy.reranker import GatedFacetKNNReranker
+from scripts.conference_recommendation.legacy.significance import (
     holm_bonferroni,
     mann_whitney_u_test,
     mcnemar_exact_test,
@@ -242,7 +242,7 @@ class WorkflowTests(unittest.TestCase):
             return [np.array([float("alpha" in t), float("beta" in t), float(bool(t))]) for t in texts]
 
         encoder = CustomCallableBackend(encode)
-        with patch("scripts.conference_recommendation.feature_loader.SentenceTransformerBackend", return_value=encoder) as constructor:
+        with patch("scripts.conference_recommendation.legacy.feature_loader.SentenceTransformerBackend", return_value=encoder) as constructor:
             exp = Experiment(self.train, self.test, self.venues, backend="bert", n_splits=3, output_dir=self.output)
             for pairs in exp.build_cv():
                 self.assertFalse({p["paper_id"] for p in pairs.train} & {p["paper_id"] for p in pairs.queries})

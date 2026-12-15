@@ -14,9 +14,9 @@ Hỗ trợ đa dạng Embedding Backends:
   - precomputed
 
 Cách chạy (nhóm tự chạy khi sẵn sàng, Antigravity không tự chạy):
-  python scripts/conference_recommendation/evaluate.py --model all
-  python scripts/conference_recommendation/evaluate.py --model gated_knn --facets-path data/exp_a/generated/facets_gemini.jsonl
-  python scripts/conference_recommendation/evaluate.py --embedding-backend specter2
+  python scripts/conference_recommendation/legacy/evaluate.py --model all
+  python scripts/conference_recommendation/legacy/evaluate.py --model gated_knn --facets-path data/exp_a/generated/facets_gemini.jsonl
+  python scripts/conference_recommendation/legacy/evaluate.py --embedding-backend specter2
 """
 
 import argparse
@@ -33,19 +33,19 @@ if sys.stderr and hasattr(sys.stderr, "reconfigure"):
 
 # Nối đường dẫn nội bộ package
 CURRENT_DIR = Path(__file__).resolve().parent
-REPO_ROOT = CURRENT_DIR.parents[1]
+REPO_ROOT = CURRENT_DIR.parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.conference_recommendation.data_loader import get_repo_root, load_dataset
-from scripts.conference_recommendation.feature_loader import FacetFeatureStore
-from scripts.conference_recommendation.reranker import GatedFacetKNNReranker
-from scripts.conference_recommendation.baselines import (
+from scripts.conference_recommendation.legacy.data_loader import get_repo_root, load_dataset
+from scripts.conference_recommendation.legacy.feature_loader import FacetFeatureStore
+from scripts.conference_recommendation.legacy.reranker import GatedFacetKNNReranker
+from scripts.conference_recommendation.legacy.baselines import (
     WholeTextKNNReranker,
     FlatFacetKNNReranker,
     RandomReranker,
 )
-from scripts.conference_recommendation.metrics import evaluate_predictions
+from scripts.conference_recommendation.legacy.metrics import evaluate_predictions
 
 
 def parse_args():

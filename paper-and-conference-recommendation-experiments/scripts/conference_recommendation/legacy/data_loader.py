@@ -21,7 +21,7 @@ def get_repo_root() -> Path:
     for parent in current.parents:
         if (parent / ".git").exists() or ((parent / "configs").exists() and (parent / "data").exists()):
             return parent
-    return current.parents[2]
+    return current.parents[3]
 
 
 def read_jsonl(file_path: Path) -> List[Dict]:
