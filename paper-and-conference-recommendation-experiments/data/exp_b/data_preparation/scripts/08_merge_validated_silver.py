@@ -64,6 +64,7 @@ def main():
     }
     corrections_path = HUMAN_DIR / "human_corrections.jsonl"
     correction_by_key = {}
+    reviewed_keys = set()
     if corrections_path.exists():
         for correction in load_jsonl(corrections_path):
             key = (correction.get("paper_id"), correction.get("facet"))
@@ -71,8 +72,20 @@ def main():
                 raise ValueError(f"Invalid correction record without paper_id/facet: {correction}")
             if correction.get("review_source") not in HUMAN_REVIEW_SOURCES:
                 continue
-            if correction.get("human_decision") in ("ACCEPT", "REJECT", "REVISE"):
+            if correction.get("human_reviewed") is True or correction.get("human_decision") in (
+                "ACCEPT", "REJECT", "REVISE"
+            ):
+                reviewed_keys.add(key)
+            if correction.get("human_decision") in ("ACCEPT", "REJECT", "REVISE") or (
+                correction.get("human_decision") == "PENDING"
+                and correction.get("human_reviewed") is True
+            ):
                 correction_by_key[key] = correction
+
+    sentences_by_id = {
+        row["paper_id"]: {sentence["sentence_id"] for sentence in row["sentences"]}
+        for row in load_jsonl(INTERMEDIATE_DIR / "source_sentences.jsonl")
+    }
 
     generated_at = datetime.now(timezone.utc).isoformat()
     validated_records = []
@@ -149,13 +162,37 @@ def main():
             correction = correction_by_key.get((paper_id, facet))
             accepted_concepts = None
 
-            if correction:
+            if (paper_id, facet) in reviewed_keys:
                 human_reviewed_facets.append(facet)
+            if correction:
                 human_status = correction.get("human_facet_status")
                 if human_status is not None and human_status not in FACET_STATUSES:
                     raise ValueError(f"Invalid human_facet_status for {paper_id}/{facet}: {human_status}")
                 human_decision = correction["human_decision"]
-                if human_decision == "ACCEPT":
+                if human_decision == "PENDING":
+                    # A completed review can still require missing source or extraction data.
+                    accepted_concepts = normalize_revised_facet(
+                        correction.get("human_revised_facet", original_concepts), paper_id, facet
+                    )
+                    facet_status[facet] = human_status or "NOT_REVIEWED"
+                    if audit_decision[facet] != "REJECTED":
+                        audit_decision[facet] = "NEEDS_REVIEW"
+                    qwen = qwen_facets.get(facet, {})
+                    needs_review_records.append({
+                        "paper_id": paper_id,
+                        "facet": facet,
+                        "current_concepts": accepted_concepts,
+                        "facet_status": facet_status[facet],
+                        "audit_decision": audit_decision[facet],
+                        "qwen_proposed_revision": qwen.get("proposed_revision"),
+                        "qwen_support_status": qwen.get("support_status"),
+                        "qwen_detected_issues": qwen.get("detected_issues"),
+                        "qwen_relevant_sentence_ids": qwen.get("relevant_sentences", []),
+                        "qwen_explanation": qwen.get("explanation"),
+                        "human_reviewed": True,
+                        "review_notes": correction.get("human_notes", ""),
+                    })
+                elif human_decision == "ACCEPT":
                     if (
                         facet == "problem"
                         and not any(
@@ -296,6 +333,19 @@ def main():
                     if facet_status[facet] not in ("NOT_MENTIONED", "SOURCE_MISSING"):
                         facet_status[facet] = "NOT_REVIEWED"
 
+            if correction and "human_evidence_sentence_ids" in correction:
+                cited_ids = correction["human_evidence_sentence_ids"]
+                if (
+                    not isinstance(cited_ids, list)
+                    or any(type(sentence_id) is not int for sentence_id in cited_ids)
+                    or len(set(cited_ids)) != len(cited_ids)
+                    or not set(cited_ids).issubset(sentences_by_id.get(paper_id, set()))
+                ):
+                    raise ValueError(f"Invalid human evidence for {paper_id}/{facet}")
+                evidence[facet] = cited_ids
+
+            if facet_status[facet] == "NOT_MENTIONED":
+                evidence[facet] = []
             if audit_decision[facet] == "REJECTED":
                 if correction:
                     rejected_records.append({
