@@ -8,6 +8,8 @@
 
 ## Giai đoạn 2
 
-Các thư mục model chứa nguyên bản papers_facets.jsonl, queries_facets.jsonl và manifest.json từ DATA_EXPB-20261215T152441Z-1-001.zip. Ghép cả Train và Test Conference với papers_facets.jsonl của cùng một model. queries_facets.jsonl là 50 truy vấn Exp B. Giữ nguyên fallback và lỗi validation để phân tích.
+Gemma9B, Llama8B, Qwen14B và Qwen4B chứa nguyên bản papers_facets.jsonl, queries_facets.jsonl và manifest.json từ DATA_EXPB-20261215T152441Z-1-001.zip. Ghép cả Train và Test Conference với papers_facets.jsonl của cùng một model. queries_facets.jsonl là 50 truy vấn Exp B. Giữ nguyên fallback và lỗi validation để phân tích.
 
-Gemma9B, Llama8B, Qwen14B và Qwen4B mỗi model đủ 4.210 ID. partial/Qwen8B chỉ có 1.236 ID, gồm 196 Train và 28 Test Conference. Chỉ đưa Qwen8B vào so sánh đầy đủ sau khi kiểm tra đầu ra bổ sung, nguồn model, ID, văn bản và cập nhật manifest. Không dùng Silver để bù ID thiếu.
+[Qwen8B](Qwen8B/) chứa ba tệp nguyên bản từ `combined/Qwen8B` của [kernel Qwen8B Missing 2974 Offline](https://www.kaggle.com/code/khihtn/qwen8b-missing-2974-offline). Bản này giữ nguyên 1.236 bài và 50 truy vấn từ bản gốc, bổ sung 2.974 bài từ Qwen3-8B. Hai lần chạy có chữ ký khác nhau trong `provenance.signature`. [Manifest chung](manifest.json) ghi số bài theo từng chữ ký.
+
+Cả năm model đều đủ 4.210 ID, bao gồm 602 bài Train và 168 bài Test Conference. Qwen8B có 216 bài và 2 truy vấn dùng fallback. Trong số đó, 10 bài có `validation_errors`.
