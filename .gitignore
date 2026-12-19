@@ -1,6 +1,12 @@
 .codegraph
 _local/
 
+# Local environment secrets (never commit API keys)
+.env
+.env.*
+!.env.example
+demo/.env
+
 # Large experiment output files
 paper-and-conference-recommendation-experiments/data/exp_b/ground_truth_generation/output/model_A_all_queries_evaluation.json
 paper-and-conference-recommendation-experiments/data/exp_b/ground_truth_generation/output/model_B_all_queries_evaluation.json

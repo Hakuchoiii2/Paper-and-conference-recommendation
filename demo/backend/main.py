@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from explore_engine import ExploreEngine
+from intent_router import SearchIntentRouter
 from schemas import (
     AnalysisDetail,
     ConferenceDetail,
@@ -25,6 +26,9 @@ from schemas import (
     ExploreProfileResponse,
     ExploreProfileSyncRequest,
     ExploreRecommendationsResponse,
+    ExploreSearchIntentProvidersResponse,
+    ExploreSearchIntentRequest,
+    ExploreSearchIntentResponse,
     ExploreSearchResponse,
     HealthResponse,
     JobResponse,
@@ -60,6 +64,7 @@ app.add_middleware(
 )
 
 service = DemoBackendService()
+intent_router = SearchIntentRouter(demo_dir=Path(__file__).resolve().parent.parent)
 explore_engine = ExploreEngine(
     service=service,
     db_path=service._cfg_path("DEMO_ARTIFACTS_DIR", "../_local/demo_artifacts") / "user_profiles.db",
@@ -235,6 +240,19 @@ async def explore_search(
         include_external=include_external,
         scope=scope,
     )
+
+
+@api_v1.get("/explore/search/intent/providers", response_model=ExploreSearchIntentProvidersResponse)
+def explore_search_intent_providers() -> ExploreSearchIntentProvidersResponse:
+    return ExploreSearchIntentProvidersResponse(**intent_router.list_providers())
+
+
+@api_v1.post("/explore/search/intent", response_model=ExploreSearchIntentResponse)
+async def explore_search_intent(
+    req: ExploreSearchIntentRequest,
+) -> ExploreSearchIntentResponse:
+    result = await asyncio.to_thread(intent_router.detect_intent_sync, req.query, req.provider)
+    return ExploreSearchIntentResponse(**result)
 
 
 @api_v1.get("/explore/papers/{paper_id}")

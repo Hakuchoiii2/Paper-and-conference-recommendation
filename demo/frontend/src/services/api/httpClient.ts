@@ -13,6 +13,8 @@ import type {
   ExploreProfileResponse,
   ExploreProfileSyncRequest,
   ExploreRecommendationsResponse,
+  ExploreSearchIntentProvidersResponse,
+  ExploreSearchIntentResponse,
   ExploreSearchResponse,
   HealthResponse,
   JobResponse,
@@ -207,6 +209,17 @@ export class HttpApiClient implements ApiClient {
       scope,
     });
     return this.request<ExploreSearchResponse>(`/explore/search?${params.toString()}`);
+  }
+
+  exploreGetSearchIntentProviders(): Promise<ExploreSearchIntentProvidersResponse> {
+    return this.request<ExploreSearchIntentProvidersResponse>('/explore/search/intent/providers');
+  }
+
+  exploreDetectSearchIntent(query: string, provider = 'auto'): Promise<ExploreSearchIntentResponse> {
+    return this.request<ExploreSearchIntentResponse>('/explore/search/intent', {
+      method: 'POST',
+      body: JSON.stringify({ query, provider }),
+    });
   }
 
   explorePreviewPaper(

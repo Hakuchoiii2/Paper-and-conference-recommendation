@@ -4,6 +4,7 @@ from typing import Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 FacetKey = Literal["problem", "task", "method", "dataset", "contribution"]
+TargetFacet = Literal["overall", "problem", "task", "method", "dataset", "contribution"]
 AnalysisMode = Literal["live", "precomputed"]
 AnalysisSource = Literal["live", "cache", "precomputed"]
 PaperRankingMethod = Literal["whole_text", "equal_facets", "weighted_facets"]
@@ -149,6 +150,7 @@ class CreateAnalysisRequest(BaseModel):
     embedding_model: Optional[str] = "tfidf"
     paper_ranking_method: PaperRankingMethod = "whole_text"
     conference_ranking_method: ConferenceRankingMethod = "fulltext_softmax"
+    target_facet: TargetFacet = "overall"
     use_kb_cache: bool = False
     idempotency_key: Optional[str] = None
 
@@ -163,6 +165,7 @@ class RerankAnalysisRequest(BaseModel):
     embedding_model: Optional[str] = None
     paper_ranking_method: Optional[PaperRankingMethod] = None
     conference_ranking_method: Optional[ConferenceRankingMethod] = None
+    target_facet: Optional[TargetFacet] = None
     top_k: int = Field(default=10, ge=1, le=50)
 
 
@@ -171,6 +174,7 @@ class RerankAnalysisResponse(BaseModel):
     embedding_model: str
     paper_ranking_method: PaperRankingMethod
     conference_ranking_method: ConferenceRankingMethod
+    target_facet: TargetFacet = "overall"
     ranking_ms: int
     paper_rankings: "PaperRankingResponse"
     conference_rankings: "ConferenceRankingResponse"
@@ -211,6 +215,7 @@ class PaperRankingResponse(BaseModel):
     scorer_name: str
     score_unit: str
     scorer_note: str
+    target_facet: TargetFacet = "overall"
     top_k: int
     total_available: int
     items: List[PaperRecommendationItem]
@@ -362,6 +367,38 @@ class ExploreSearchResponse(BaseModel):
     external_warning: Optional[str] = None
     latency_ms: float
     items: List[ExplorePaperItem]
+
+
+class ExploreSearchIntentRequest(BaseModel):
+    query: str = ""
+    provider: Optional[str] = "auto"
+
+
+class ExploreSearchIntentResponse(BaseModel):
+    query: str
+    target_facet: TargetFacet = "overall"
+    confidence: float = 0.0
+    reason: str = ""
+    provider: str = "disabled"
+    model: str = ""
+    source: Literal["llm_api", "cache", "fallback"] = "fallback"
+    rate_limited: bool = False
+    warning: Optional[str] = None
+    latency_ms: float = 0.0
+
+
+class IntentProviderOption(BaseModel):
+    id: str
+    label: str
+    model: str = ""
+    configured: bool = False
+
+
+class ExploreSearchIntentProvidersResponse(BaseModel):
+    default_provider: str = "auto"
+    active_chain: List[str] = Field(default_factory=list)
+    prompt_file: str = "search_intent_router.md"
+    providers: List[IntentProviderOption] = Field(default_factory=list)
 
 
 class ExploreOpenPaperRequest(BaseModel):

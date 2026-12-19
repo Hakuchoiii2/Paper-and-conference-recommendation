@@ -1,4 +1,5 @@
 export type FacetKey = 'problem' | 'task' | 'method' | 'dataset' | 'contribution';
+export type TargetFacet = 'overall' | FacetKey;
 
 export type AnalysisMode = 'live' | 'precomputed';
 
@@ -142,6 +143,7 @@ export interface CreateAnalysisRequest {
   embedding_model?: string;
   paper_ranking_method?: PaperRankingMethod;
   conference_ranking_method?: ConferenceRankingMethod;
+  target_facet?: TargetFacet;
   use_kb_cache?: boolean;
   idempotency_key?: string;
 }
@@ -156,6 +158,7 @@ export interface RerankAnalysisRequest {
   embedding_model?: EmbeddingModel;
   paper_ranking_method?: PaperRankingMethod;
   conference_ranking_method?: ConferenceRankingMethod;
+  target_facet?: TargetFacet;
   top_k?: number;
 }
 
@@ -164,6 +167,7 @@ export interface RerankAnalysisResponse {
   embedding_model: EmbeddingModel;
   paper_ranking_method: PaperRankingMethod;
   conference_ranking_method: ConferenceRankingMethod;
+  target_facet?: TargetFacet;
   ranking_ms: number;
   paper_rankings: PaperRankingResponse;
   conference_rankings: ConferenceRankingResponse;
@@ -202,6 +206,7 @@ export interface PaperRankingResponse {
   scorer_name: string;
   score_unit: string;
   scorer_note: string;
+  target_facet?: TargetFacet;
   top_k: number;
   total_available: number;
   items: PaperRecommendationItem[];
@@ -352,6 +357,33 @@ export interface ExploreSearchResponse {
   external_warning?: string | null;
   latency_ms: number;
   items: ExplorePaperItem[];
+}
+
+export interface ExploreSearchIntentResponse {
+  query: string;
+  target_facet: TargetFacet;
+  confidence: number;
+  reason: string;
+  provider: string;
+  model: string;
+  source: 'llm_api' | 'cache' | 'fallback';
+  rate_limited?: boolean;
+  warning?: string | null;
+  latency_ms: number;
+}
+
+export interface IntentProviderOption {
+  id: string;
+  label: string;
+  model: string;
+  configured: boolean;
+}
+
+export interface ExploreSearchIntentProvidersResponse {
+  default_provider: string;
+  active_chain: string[];
+  prompt_file: string;
+  providers: IntentProviderOption[];
 }
 
 export interface ExploreOpenPaperRequest {

@@ -12,6 +12,8 @@ import type {
   ExploreProfileResponse,
   ExploreProfileSyncRequest,
   ExploreRecommendationsResponse,
+  ExploreSearchIntentProvidersResponse,
+  ExploreSearchIntentResponse,
   ExploreSearchResponse,
   HealthResponse,
   JobResponse,
@@ -57,6 +59,8 @@ export interface ApiClient {
     includeExternal?: boolean,
     scope?: 'all' | 'local' | 'external'
   ): Promise<ExploreSearchResponse>;
+  exploreGetSearchIntentProviders(): Promise<ExploreSearchIntentProvidersResponse>;
+  exploreDetectSearchIntent(query: string, provider?: string): Promise<ExploreSearchIntentResponse>;
   explorePreviewPaper(
     paperId: string,
     userId: string

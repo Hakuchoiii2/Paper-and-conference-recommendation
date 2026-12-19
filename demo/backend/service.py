@@ -52,6 +52,18 @@ from schemas import (
 
 FACETS: List[FacetKey] = ["problem", "task", "method", "dataset", "contribution"]
 FIELDS: List[str] = ["whole_text", *FACETS]
+VALID_TARGET_FACETS = ("overall", *FACETS)
+
+# Chuẩn Exp-B Multifacet v1 (BF4: beta * G + (1 - beta) * F_t, fallback F_t -> G)
+BF4_BETA_DENSE: float = 0.8
+BF4_BETA_TFIDF: float = 0.7
+FACET_DISPLAY_LABELS: Dict[FacetKey, str] = {
+    "problem": "Problem",
+    "task": "Task",
+    "method": "Method",
+    "dataset": "Dataset",
+    "contribution": "Contribution",
+}
 
 # Chuẩn Exp B Grid-Search (data/exp_b/ranking/reports/bert_base_uncased/consensus_dev_test/grid_search/locked_weights.json)
 FIXED_WEIGHTS: Dict[FacetKey, float] = {
@@ -111,6 +123,11 @@ def normalize_conf_method(raw: Optional[str]) -> str:
     val = (raw or "fulltext_softmax").strip()
     mapped = CONF_METHOD_ALIASES.get(val, val)
     return mapped if mapped in VALID_CONF_METHODS else "fulltext_softmax"
+
+
+def normalize_target_facet(raw: Optional[str]) -> str:
+    val = (raw or "overall").strip().lower()
+    return val if val in VALID_TARGET_FACETS else "overall"
 
 
 def normalize_embedding_model(raw: Optional[str]) -> str:
@@ -683,8 +700,10 @@ class DemoBackendService:
         embedding_model: str = "tfidf",
         paper_method: str = "whole_text",
         conf_method: str = "fulltext_softmax",
+        target_facet: str = "overall",
     ) -> None:
         conf_method = normalize_conf_method(conf_method)
+        target_facet = normalize_target_facet(target_facet)
         analysis = self.analyses[analysis_id]
         q_title_norm = analysis.title.strip().lower()
         q_texts = self._query_facet_texts(analysis)
@@ -707,13 +726,20 @@ class DemoBackendService:
                     paper_method,
                     conf_method,
                     emb_key=emb_key,
+                    target_facet=target_facet,
                 )
                 return
             except Exception:
                 pass
 
         self._compute_rankings_tfidf(
-            analysis_id, q_title_norm, q_texts, has_any_facet, paper_method, conf_method
+            analysis_id,
+            q_title_norm,
+            q_texts,
+            has_any_facet,
+            paper_method,
+            conf_method,
+            target_facet=target_facet,
         )
 
     def _compute_rankings_dense(
@@ -725,6 +751,7 @@ class DemoBackendService:
         paper_method: str,
         conf_method: str,
         emb_key: str = "bert-base",
+        target_facet: str = "overall",
     ) -> None:
         dense_model = self._get_dense_model(emb_key)
         corpus_mat = self.dense_corpus[emb_key]
@@ -748,8 +775,14 @@ class DemoBackendService:
         for f in FIELDS:
             q_vecs.setdefault(f, None)
 
-        # 1. Paper Recommendation (normalized by common PRESENT facets, matching data/exp_b/ranking)
+        # 1. Paper Recommendation (Overall BO or Facet-specific BF4 matching exp_b/multifacet_v1)
         n_papers = len(self.corpus_pids)
+        qv_full = q_vecs.get("whole_text")
+        full_sims = (
+            np.clip(corpus_mat["whole_text"] @ qv_full, 0.0, 1.0)
+            if qv_full is not None
+            else np.zeros(n_papers, dtype=np.float32)
+        )
         per_facet_sims: Dict[FacetKey, np.ndarray] = {}
         for f_key in FACETS:
             qv = q_vecs.get(f_key)
@@ -760,9 +793,20 @@ class DemoBackendService:
             else:
                 per_facet_sims[f_key] = np.zeros(n_papers, dtype=np.float32)
 
-        if paper_method == "whole_text" or not has_any_facet:
-            qv = q_vecs["whole_text"]
-            total_scores = np.clip(corpus_mat["whole_text"] @ qv, 0.0, 1.0) if qv is not None else np.zeros(n_papers, dtype=np.float32)
+        if target_facet in FACETS:
+            beta = BF4_BETA_DENSE
+            qv_t = q_vecs.get(target_facet)
+            if qv_t is not None:
+                raw_t = np.clip(corpus_mat[target_facet] @ qv_t, 0.0, 1.0)
+                valid_t = corpus_mask[target_facet]
+                # Exp-B multifacet_v1 policy: fallback missing facet score to full-text similarity G
+                facet_t_eff = np.where(valid_t, raw_t, full_sims)
+            else:
+                facet_t_eff = full_sims
+            total_scores = beta * full_sims + (1.0 - beta) * facet_t_eff
+            paper_score_unit = f"bf4_{target_facet}_{emb_slug}_cosine (0–1)"
+        elif paper_method == "whole_text" or not has_any_facet:
+            total_scores = full_sims
             paper_score_unit = f"whole_text_{emb_slug}_cosine (0–1)"
         else:
             weights = {f: 0.20 for f in FACETS} if paper_method == "equal_facets" else FIXED_WEIGHTS
@@ -851,7 +895,12 @@ class DemoBackendService:
             "embedding": emb_key,
             "paper_method": paper_method,
             "conf_method": conf_method,
-            "paper_scorer": f"paper_{paper_method}_{emb_scorer_tag}",
+            "target_facet": target_facet,
+            "paper_scorer": (
+                f"paper_bf4_{target_facet}_{emb_scorer_tag}"
+                if target_facet in FACETS
+                else f"paper_{paper_method}_{emb_scorer_tag}"
+            ),
             "conf_scorer": f"conf_{conf_method}_{emb_scorer_tag}",
         }
 
@@ -863,6 +912,7 @@ class DemoBackendService:
         has_any_facet: bool,
         paper_method: str,
         conf_method: str,
+        target_facet: str = "overall",
     ) -> None:
         q_vecs: Dict[str, Dict[str, float]] = {
             field: build_tfidf_vector(
@@ -873,16 +923,21 @@ class DemoBackendService:
             for field in FIELDS
         }
 
-        # 1. Paper Recommendation (normalized by common non-empty facets, matching Exp B)
-        use_whole = paper_method == "whole_text" or not has_any_facet
+        # 1. Paper Recommendation (Overall BO or Facet-specific BF4 matching exp_b/multifacet_v1)
+        use_bf4 = target_facet in FACETS
+        use_whole = (not use_bf4) and (paper_method == "whole_text" or not has_any_facet)
         weights = {f: 0.20 for f in FACETS} if paper_method == "equal_facets" else FIXED_WEIGHTS
         paper_score_unit = (
-            "whole_text_tfidf_cosine (0–1)"
-            if use_whole
+            f"bf4_{target_facet}_tfidf_cosine (0–1)"
+            if use_bf4
             else (
-                "equal_5facet_tfidf_cosine (0–1)"
-                if paper_method == "equal_facets"
-                else "weighted_5facet_tfidf_cosine (0–1)"
+                "whole_text_tfidf_cosine (0–1)"
+                if use_whole
+                else (
+                    "equal_5facet_tfidf_cosine (0–1)"
+                    if paper_method == "equal_facets"
+                    else "weighted_5facet_tfidf_cosine (0–1)"
+                )
             )
         )
 
@@ -891,7 +946,14 @@ class DemoBackendService:
             p = self.papers[pid]
             if p.title.strip().lower() == q_title_norm:
                 continue
-            if use_whole:
+            if use_bf4:
+                g_score = sparse_cosine(q_vecs["whole_text"], self.corpus_tfidf["whole_text"][i])
+                qv_t = q_vecs[target_facet]
+                cv_t = self.corpus_tfidf[target_facet][i]
+                f_t = sparse_cosine(qv_t, cv_t) if (qv_t and cv_t) else g_score
+                score = BF4_BETA_TFIDF * g_score + (1.0 - BF4_BETA_TFIDF) * f_t
+                supporting = [target_facet]  # type: ignore[list-item]
+            elif use_whole:
                 score = sparse_cosine(q_vecs["whole_text"], self.corpus_tfidf["whole_text"][i])
                 supporting = ["problem", "task", "method"]
             else:
@@ -968,7 +1030,12 @@ class DemoBackendService:
             "embedding": "tfidf",
             "paper_method": paper_method,
             "conf_method": conf_method,
-            "paper_scorer": f"paper_{paper_method}_tfidf",
+            "target_facet": target_facet,
+            "paper_scorer": (
+                f"paper_bf4_{target_facet}_tfidf"
+                if target_facet in FACETS
+                else f"paper_{paper_method}_tfidf"
+            ),
             "conf_scorer": f"conf_{conf_method}_tfidf",
         }
 
@@ -1386,7 +1453,12 @@ class DemoBackendService:
         embedding_model = getattr(req, "embedding_model", "tfidf") or "tfidf"
         paper_method = getattr(req, "paper_ranking_method", "whole_text") or "whole_text"
         conf_method = normalize_conf_method(getattr(req, "conference_ranking_method", "fulltext_softmax"))
-        needs_facets = not (paper_method == "whole_text" and conf_method == "fulltext_softmax")
+        target_facet = normalize_target_facet(getattr(req, "target_facet", "overall"))
+        needs_facets = not (
+            paper_method == "whole_text"
+            and conf_method == "fulltext_softmax"
+            and target_facet == "overall"
+        )
 
         if req.mode == "precomputed":
             matched_ex = None
@@ -1406,7 +1478,7 @@ class DemoBackendService:
                 )
 
             emb_tag = normalize_embedding_model(embedding_model)
-            ana_id = f"ana_pre_{matched_ex.example_id}_{req.model_key}_{emb_tag}_{paper_method}_{conf_method}"
+            ana_id = f"ana_pre_{matched_ex.example_id}_{req.model_key}_{emb_tag}_{paper_method}_{conf_method}_{target_facet}"
             if ana_id not in self.analyses:
                 t_r0 = time.perf_counter()
                 facets = self._hydrate_precomputed_facets(raw_model_facets, title, abstract)
@@ -1435,6 +1507,7 @@ class DemoBackendService:
                     embedding_model=embedding_model,
                     paper_method=paper_method,
                     conf_method=conf_method,
+                    target_facet=target_facet,
                 )
                 self.analyses[ana_id].timings.ranking_ms = max(1, int((time.perf_counter() - t_r0) * 1000))
 
@@ -1458,7 +1531,7 @@ class DemoBackendService:
             return resp
 
         # Fast-path for Explore KB papers (when use_kb_cache=True and paper is already in 4,210 KB)
-        if req.use_kb_cache and needs_facets:
+        if req.use_kb_cache:
             title_low = title.lower()
             matched_kb_pid = None
             for pid, p_obj in self.papers.items():
@@ -1467,7 +1540,7 @@ class DemoBackendService:
                     break
             if matched_kb_pid and matched_kb_pid in self.paper_facets:
                 emb_tag = normalize_embedding_model(embedding_model)
-                ana_id = f"ana_kb_{matched_kb_pid.lower()}_{emb_tag}_{paper_method}_{conf_method}"
+                ana_id = f"ana_kb_{matched_kb_pid.lower()}_{emb_tag}_{paper_method}_{conf_method}_{target_facet}"
                 if ana_id not in self.analyses:
                     t_r0 = time.perf_counter()
                     raw_f = {
@@ -1499,6 +1572,7 @@ class DemoBackendService:
                         embedding_model=embedding_model,
                         paper_method=paper_method,
                         conf_method=conf_method,
+                        target_facet=target_facet,
                     )
                     self.analyses[ana_id].timings.ranking_ms = max(1, int((time.perf_counter() - t_r0) * 1000))
                 job_id = f"job_kb_{uuid.uuid4().hex[:8]}"
@@ -1624,6 +1698,7 @@ class DemoBackendService:
                     embedding_model,
                     paper_method,
                     conf_method,
+                    target_facet,
                 )
                 ana.paper_ranking_status = "completed"
                 ana.conference_ranking_status = "completed"
@@ -1685,6 +1760,9 @@ class DemoBackendService:
         c_method = normalize_conf_method(
             req.conference_ranking_method or meta.get("conf_method", "fulltext_softmax")
         )
+        t_facet = normalize_target_facet(
+            req.target_facet if req.target_facet is not None else meta.get("target_facet", "overall")
+        )
 
         t0 = time.perf_counter()
         self._compute_rankings(
@@ -1692,6 +1770,7 @@ class DemoBackendService:
             embedding_model=emb,
             paper_method=p_method,
             conf_method=c_method,
+            target_facet=t_facet,
         )
         ranking_ms = int((time.perf_counter() - t0) * 1000)
         ana.timings.ranking_ms = ranking_ms
@@ -1707,6 +1786,7 @@ class DemoBackendService:
             embedding_model=actual_emb,
             paper_ranking_method=p_method,  # type: ignore[arg-type]
             conference_ranking_method=c_method,  # type: ignore[arg-type]
+            target_facet=t_facet,  # type: ignore[arg-type]
             ranking_ms=ranking_ms,
             paper_rankings=p_res,
             conference_rankings=c_res,
@@ -1719,17 +1799,30 @@ class DemoBackendService:
         meta = self.analysis_meta.get(analysis_id, {})
         emb = meta.get("embedding", "tfidf")
         p_method = meta.get("paper_method", "whole_text")
-        notes = {
-            "whole_text": f"Toàn văn (Whole-Text): so sánh trực tiếp Title + Abstract trên 4,210 bài corpus ({emb}).",
-            "equal_facets": f"5-Facet Trọng số đều (Equal 0.2 × 5) trên 4,210 bài corpus ({emb}).",
-            "weighted_facets": f"5-Facet Có trọng số (Problem 0.45, Task 0.20, Method 0.05, Dataset 0.25, Contribution 0.05 — Grid Search Exp B) trên 4,210 bài corpus ({emb}).",
-        }
+        t_facet = normalize_target_facet(meta.get("target_facet", "overall"))
+        if t_facet in FACETS:
+            beta = BF4_BETA_TFIDF if emb == "tfidf" else BF4_BETA_DENSE
+            facet_label = FACET_DISPLAY_LABELS[t_facet]  # type: ignore[index]
+            scorer_note = (
+                f"BF4 theo khía cạnh {facet_label}: {beta:.1f} × Toàn văn + {1.0 - beta:.1f} × {facet_label} "
+                f"(fallback sang Toàn văn nếu thiếu facet) trên 4,210 bài corpus ({emb})."
+            )
+            score_unit = f"bf4_{t_facet}_{emb}_cosine (0–1)"
+        else:
+            notes = {
+                "whole_text": f"Tổng thể — Toàn văn (BO1): so sánh trực tiếp Title + Abstract trên 4,210 bài corpus ({emb}).",
+                "equal_facets": f"Tổng thể — 5-Facet Trọng số đều (BO2: 0.2 × 5) trên 4,210 bài corpus ({emb}).",
+                "weighted_facets": f"Tổng thể — 5-Facet Có trọng số (Problem 0.45, Task 0.20, Method 0.05, Dataset 0.25, Contribution 0.05) trên 4,210 bài corpus ({emb}).",
+            }
+            scorer_note = notes.get(p_method, notes["whole_text"])
+            score_unit = f"{p_method}_{emb}_cosine (0–1)"
         return PaperRankingResponse(
             analysis_id=analysis_id,
             status=self.analyses[analysis_id].paper_ranking_status,
             scorer_name=meta.get("paper_scorer", f"paper_{p_method}_{emb}"),
-            score_unit=f"{p_method}_{emb}_cosine (0–1)",
-            scorer_note=notes.get(p_method, notes["whole_text"]),
+            score_unit=score_unit,
+            scorer_note=scorer_note,
+            target_facet=t_facet,  # type: ignore[arg-type]
             top_k=top_k,
             total_available=len(items),
             items=items[:top_k],

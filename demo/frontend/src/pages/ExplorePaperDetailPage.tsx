@@ -11,7 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useSystem } from '../context/SystemContext';
-import type { ExplorePaperItem } from '../types/api';
+import type { ExplorePaperItem, ExploreSearchIntentResponse } from '../types/api';
 import { getExploreUserId } from '../utils/userSession';
 
 function cleanVenue(venue?: string | null): string | null {
@@ -38,8 +38,12 @@ export function ExplorePaperDetailPage() {
   } = useSystem();
   const userId = getExploreUserId();
 
-  const passedPaper =
-    (location.state as { paper?: Partial<ExplorePaperItem> } | null)?.paper || null;
+  const navState = location.state as {
+    paper?: Partial<ExplorePaperItem>;
+    searchIntent?: ExploreSearchIntentResponse | null;
+  } | null;
+  const passedPaper = navState?.paper || null;
+  const searchIntent = navState?.searchIntent || null;
 
   const [paper, setPaper] = useState<ExplorePaperItem | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(true);
@@ -60,6 +64,7 @@ export function ExplorePaperDetailPage() {
         embedding_model: exploreEmbedding,
         paper_ranking_method: explorePaperMethod,
         conference_ranking_method: exploreConfMethod,
+        target_facet: searchIntent?.target_facet || 'overall',
         use_kb_cache: true,
       });
       const params = new URLSearchParams({ from: 'explore' });
@@ -68,7 +73,7 @@ export function ExplorePaperDetailPage() {
       }
       navigate(`/analyses/${encodeURIComponent(resp.analysis_id)}?${params.toString()}`, {
         replace: replaceNav,
-        state: { from: 'explore' },
+        state: { from: 'explore', searchIntent },
       });
     } catch (err) {
       setError(

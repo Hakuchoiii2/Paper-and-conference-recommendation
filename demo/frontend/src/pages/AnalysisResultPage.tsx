@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
@@ -33,10 +33,12 @@ import type {
   AnalysisSource,
   ConferenceRankingMethod,
   ConferenceRankingResponse,
+  ExploreSearchIntentResponse,
   FacetKey,
   JobResponse,
   PaperRankingMethod,
   PaperRankingResponse,
+  TargetFacet,
 } from '../types/api';
 
 function parseEmbeddingFromScorer(scorer?: string): 'tfidf' | 'bert-base' | 'specter2' {
@@ -77,8 +79,11 @@ const SOURCE_LABELS: Record<AnalysisSource, { label: string; className: string }
 
 export function AnalysisResultPage() {
   const { analysisId = '' } = useParams<{ analysisId: string }>();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const searchIntent =
+    (location.state as { searchIntent?: ExploreSearchIntentResponse | null } | null)?.searchIntent || null;
   const {
     apiClient,
     runtime,
@@ -109,6 +114,9 @@ export function AnalysisResultPage() {
   const [rankEmbedding, setRankEmbedding] = useState<'tfidf' | 'bert-base' | 'specter2'>(exploreEmbedding);
   const [rankPaperMethod, setRankPaperMethod] = useState<PaperRankingMethod>(explorePaperMethod);
   const [rankConfMethod, setRankConfMethod] = useState<ConferenceRankingMethod>(exploreConfMethod);
+  const [rankTargetFacet, setRankTargetFacet] = useState<TargetFacet>(
+    searchIntent?.target_facet || 'overall'
+  );
   const [reranking, setReranking] = useState(false);
 
   const fetchAnalysisAndRankings = useCallback(
@@ -139,6 +147,9 @@ export function AnalysisResultPage() {
             setPaperRanking(papersRes.value);
             setRankEmbedding(parseEmbeddingFromScorer(papersRes.value.scorer_name));
             setRankPaperMethod(parsePaperMethodFromScorer(papersRes.value.scorer_name));
+            if (papersRes.value.target_facet) {
+              setRankTargetFacet(papersRes.value.target_facet);
+            }
           }
           if (confsRes.status === 'fulfilled') {
             loadedConfs = confsRes.value;
@@ -282,14 +293,17 @@ export function AnalysisResultPage() {
     embedding?: 'tfidf' | 'bert-base' | 'specter2';
     paperMethod?: PaperRankingMethod;
     confMethod?: ConferenceRankingMethod;
+    targetFacet?: TargetFacet;
   }) => {
     if (!analysis) return;
     const nextEmb = next.embedding ?? rankEmbedding;
     const nextPaper = next.paperMethod ?? rankPaperMethod;
     const nextConf = next.confMethod ?? rankConfMethod;
+    const nextTargetFacet = next.targetFacet ?? rankTargetFacet;
     setRankEmbedding(nextEmb);
     setRankPaperMethod(nextPaper);
     setRankConfMethod(nextConf);
+    setRankTargetFacet(nextTargetFacet);
     setReranking(true);
     setReExtractError(null);
     try {
@@ -297,6 +311,7 @@ export function AnalysisResultPage() {
         embedding_model: nextEmb,
         paper_ranking_method: nextPaper,
         conference_ranking_method: nextConf,
+        target_facet: nextTargetFacet,
         top_k: topK,
       });
       setPaperRanking(res.paper_rankings);
@@ -725,7 +740,12 @@ export function AnalysisResultPage() {
                     <select
                       aria-label="Chọn phương pháp gợi ý bài báo"
                       value={rankPaperMethod}
-                      disabled={reranking}
+                      disabled={reranking || rankTargetFacet !== 'overall'}
+                      title={
+                        rankTargetFacet !== 'overall'
+                          ? 'Đang ở chế độ BF4 theo khía cạnh — chọn Tổng thể để đổi phương pháp BO'
+                          : undefined
+                      }
                       onChange={(e) =>
                         handleRerankChange({ paperMethod: e.target.value as PaperRankingMethod })
                       }
@@ -735,6 +755,57 @@ export function AnalysisResultPage() {
                       <option value="equal_facets">5-Facet Trọng số đều (0.2 × 5)</option>
                       <option value="weighted_facets">5-Facet Có trọng số (0.45/0.2/0.05/0.25/0.05)</option>
                     </select>
+                  </div>
+                </div>
+
+                {/* Exp-B Multifacet BF4 Target Facet Selector Bar */}
+                <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      Ưu tiên khía cạnh (BF4):
+                    </span>
+                    {searchIntent && searchIntent.query && (
+                      <span
+                        title={searchIntent.reason}
+                        className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        Từ tìm kiếm &ldquo;{searchIntent.query}&rdquo;
+                        {searchIntent.source === 'llm_api' && searchIntent.provider
+                          ? ` • ${searchIntent.provider}`
+                          : ''}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(['overall', ...FACET_ORDER] as TargetFacet[]).map((tf) => {
+                      const active = rankTargetFacet === tf;
+                      const isAutoDetected =
+                        searchIntent &&
+                        searchIntent.target_facet === tf &&
+                        tf !== 'overall';
+                      const label = tf === 'overall' ? 'Tổng thể' : FACET_META[tf].labelEn;
+                      return (
+                        <button
+                          key={tf}
+                          type="button"
+                          disabled={reranking}
+                          onClick={() => handleRerankChange({ targetFacet: tf })}
+                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition disabled:opacity-60 ${
+                            active
+                              ? 'bg-blue-600 text-white shadow-2xs'
+                              : 'bg-white border border-slate-200 text-slate-700 hover:border-blue-300 hover:text-blue-700'
+                          }`}
+                        >
+                          {label}
+                          {isAutoDetected && (
+                            <Sparkles
+                              className={`h-3 w-3 ${active ? 'text-blue-100' : 'text-indigo-500'}`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
