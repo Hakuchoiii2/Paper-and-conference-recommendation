@@ -71,8 +71,8 @@ export interface ApiClient {
   exploreDeleteProfile(userId: string, paperId?: string): Promise<ExploreProfileResponse>;
   exploreGetRecommendations(
     userId: string,
-    embedding?: 'bert-base' | 'specter2' | 'tfidf',
-    method?: 'whole_text' | 'equal_facets' | 'weighted_facets',
+    embedding?: 'bert-base' | 'specter2' | 'sbert-mpnet' | 'tfidf',
+    method?: 'whole_text' | 'equal_facets' | 'weighted_facets' | 'bo4_hybrid',
     topK?: number,
     offset?: number
   ): Promise<ExploreRecommendationsResponse>;

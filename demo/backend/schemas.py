@@ -7,9 +7,11 @@ FacetKey = Literal["problem", "task", "method", "dataset", "contribution"]
 TargetFacet = Literal["overall", "problem", "task", "method", "dataset", "contribution"]
 AnalysisMode = Literal["live", "precomputed"]
 AnalysisSource = Literal["live", "cache", "precomputed"]
-PaperRankingMethod = Literal["whole_text", "equal_facets", "weighted_facets"]
+PaperRankingMethod = Literal["whole_text", "equal_facets", "weighted_facets", "bo4_hybrid"]
 ConferenceRankingMethod = Literal[
     "fulltext_softmax",
+    "fulltext_prior_norm",
+    "paper_first_equal",
     "paper_first_knn",
     "facet_first_top_m",
     "facet_first_venue_aligned",

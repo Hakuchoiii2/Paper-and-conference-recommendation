@@ -42,7 +42,7 @@ export function InputPage() {
       title?: string;
       abstract?: string;
       fromAnalysisId?: string;
-      embedding?: 'tfidf' | 'bert-base' | 'specter2';
+      embedding?: 'tfidf' | 'bert-base' | 'specter2' | 'sbert-mpnet';
       mode?: AnalysisMode;
     } | null) || null;
 
@@ -52,10 +52,12 @@ export function InputPage() {
   const [exampleSearch, setExampleSearch] = useState<string>('');
   const [selectedExampleId, setSelectedExampleId] = useState<string>('');
   const [selectedModel, setSelectedModel] = useState<string>('');
-  const [selectedEmbedding, setSelectedEmbedding] = useState<'tfidf' | 'bert-base' | 'specter2'>(() => {
+  const [selectedEmbedding, setSelectedEmbedding] = useState<'tfidf' | 'bert-base' | 'specter2' | 'sbert-mpnet'>(() => {
     if (navState?.embedding) return navState.embedding;
     const saved = localStorage.getItem('facetrec_embedding');
-    return saved === 'bert-base' || saved === 'specter2' || saved === 'tfidf' ? saved : 'tfidf';
+    return saved === 'bert-base' || saved === 'specter2' || saved === 'sbert-mpnet' || saved === 'tfidf'
+      ? saved
+      : 'tfidf';
   });
   const [runMode, setRunMode] = useState<AnalysisMode>(() => {
     if (navState?.mode) return navState.mode;
@@ -64,7 +66,10 @@ export function InputPage() {
   });
   const [paperMethod, setPaperMethod] = useState<PaperRankingMethod>(() => {
     const saved = localStorage.getItem('facetrec_paper_method');
-    return saved === 'whole_text' || saved === 'equal_facets' || saved === 'weighted_facets'
+    return saved === 'whole_text' ||
+      saved === 'equal_facets' ||
+      saved === 'weighted_facets' ||
+      saved === 'bo4_hybrid'
       ? saved
       : 'whole_text';
   });
@@ -72,6 +77,8 @@ export function InputPage() {
     const saved = localStorage.getItem('facetrec_conf_method');
     if (
       saved === 'fulltext_softmax' ||
+      saved === 'fulltext_prior_norm' ||
+      saved === 'paper_first_equal' ||
       saved === 'paper_first_knn' ||
       saved === 'facet_first_top_m' ||
       saved === 'facet_first_venue_aligned' ||
@@ -534,20 +541,23 @@ export function InputPage() {
                 <select
                   id="embedding-select"
                   value={selectedEmbedding}
-                  onChange={(e) => setSelectedEmbedding(e.target.value as 'tfidf' | 'bert-base' | 'specter2')}
+                  onChange={(e) => setSelectedEmbedding(e.target.value as 'tfidf' | 'bert-base' | 'specter2' | 'sbert-mpnet')}
                   className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800 shadow-2xs focus:border-blue-500 focus:outline-none"
                 >
                   <option value="tfidf">TF-IDF (Mặc định - Nhanh)</option>
-                  <option value="bert-base">BERT-base-uncased (768d)</option>
+                  <option value="sbert-mpnet">Sentence-BERT all-mpnet-base-v2 (768d - Chuẩn Exp B)</option>
                   <option value="specter2">SPECTER2 (768d - Khoa học)</option>
+                  <option value="bert-base">BERT-base-uncased (768d)</option>
                 </select>
 
                 <div className="min-h-5 text-[11px] leading-snug text-slate-500">
-                  {selectedEmbedding === 'specter2'
-                    ? 'Scientific encoder 768d (allenai/specter2_base, mean pooling)'
-                    : selectedEmbedding === 'bert-base'
-                      ? 'Dense vector 768d (google-bert/bert-base-uncased)'
-                      : 'So khớp từ vựng nhanh tức thì'}
+                  {selectedEmbedding === 'sbert-mpnet'
+                    ? 'Sentence-BERT 768d (sentence-transformers/all-mpnet-base-v2 — mạnh nhất Exp B BF4)'
+                    : selectedEmbedding === 'specter2'
+                      ? 'Scientific encoder 768d (allenai/specter2_base, mean pooling)'
+                      : selectedEmbedding === 'bert-base'
+                        ? 'Dense vector 768d (google-bert/bert-base-uncased)'
+                        : 'So khớp từ vựng nhanh tức thì'}
                 </div>
               </div>
 
@@ -607,17 +617,20 @@ export function InputPage() {
                   onChange={(e) => setPaperMethod(e.target.value as PaperRankingMethod)}
                   className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800 shadow-2xs focus:border-blue-500 focus:outline-none"
                 >
-                  <option value="whole_text">Toàn văn (Full-Text — Mặc định)</option>
-                  <option value="equal_facets">5-Facet Trọng số đều (Equal 0.2 × 5)</option>
-                  <option value="weighted_facets">5-Facet Có trọng số (Weighted)</option>
+                  <option value="whole_text">BO1 · Toàn văn (Full-Text — Mặc định)</option>
+                  <option value="bo4_hybrid">BO4 · Lai Toàn văn + 5-Facet (αG + (1−α)W)</option>
+                  <option value="equal_facets">BO2 · 5-Facet Trọng số đều (0.2 × 5)</option>
+                  <option value="weighted_facets">BO3 · 5-Facet Có trọng số (Weighted)</option>
                 </select>
 
                 <div className="min-h-5 text-[11px] leading-snug text-slate-500">
                   {paperMethod === 'whole_text'
-                    ? 'So sánh trực tiếp toàn văn Title + Abstract'
-                    : paperMethod === 'equal_facets'
-                      ? 'Problem 0.20 · Task 0.20 · Method 0.20 · Dataset 0.20 · Contribution 0.20'
-                      : 'Problem 0.45 · Task 0.20 · Method 0.05 · Dataset 0.25 · Contribution 0.05'}
+                    ? 'BO1: So sánh trực tiếp toàn văn Title + Abstract'
+                    : paperMethod === 'bo4_hybrid'
+                      ? 'BO4 (Exp B Multifacet v1): Kết hợp αG + (1−α)W theo encoder (SBERT α=0.9 · SPECTER2 α=0.8 · TF-IDF α=0.7), fallback F_i → G'
+                      : paperMethod === 'equal_facets'
+                        ? 'BO2: Problem 0.20 · Task 0.20 · Method 0.20 · Dataset 0.20 · Contribution 0.20'
+                        : 'BO3: Problem 0.45 · Task 0.20 · Method 0.05 · Dataset 0.25 · Contribution 0.05'}
                 </div>
               </div>
 
@@ -636,23 +649,29 @@ export function InputPage() {
                   onChange={(e) => setConfMethod(e.target.value as ConferenceRankingMethod)}
                   className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800 shadow-2xs focus:border-blue-500 focus:outline-none"
                 >
-                  <option value="fulltext_softmax">Full-text temp_softmax (Toàn văn — Mặc định)</option>
-                  <option value="paper_first_knn">Paper-First Sum-kNN (5-Facet cấp bài, k=25)</option>
-                  <option value="facet_first_top_m">Facet-First Top-m (Locked Exp B, m=3)</option>
-                  <option value="facet_first_venue_aligned">Facet-First Top-m (Venue-Aligned 0.20×5)</option>
+                  <option value="fulltext_softmax">Full-text Temp-Softmax (Toàn văn — Mặc định)</option>
+                  <option value="fulltext_prior_norm">Full-text Prior-Norm (Cứu nhóm hội nghị Tail)</option>
+                  <option value="paper_first_equal">Paper-First Equal-weight (0.20×5 · Slide 3)</option>
+                  <option value="paper_first_knn">Paper-First Sum-kNN (5-Facet Locked Exp B, k=25)</option>
+                  <option value="facet_first_top_m">Facet-First Top-m (Locked Exp B · m=2 SPECTER2 / m=3 BERT)</option>
+                  <option value="facet_first_venue_aligned">Facet-First Top-m (Venue-Aligned 0.20×5 · thắng Intra-Discipline)</option>
                   <option value="adaptive_fusion">Adaptive Fusion (β=0.3) [Tham chiếu lai]</option>
                 </select>
 
                 <div className="min-h-5 text-[11px] leading-snug text-slate-500">
                   {confMethod === 'fulltext_softmax'
-                    ? 'Top-30 láng giềng toàn văn, softmax τ = 0.02 trên 602 bài Train'
-                    : confMethod === 'paper_first_knn'
-                      ? 'Chấm 5-Facet từng bài trước (0.40/0.20/0.20/0.10/0.10) → cộng Top-25 bài theo hội nghị'
-                      : confMethod === 'facet_first_top_m'
-                        ? 'Top-3 bài/hội nghị theo từng facet · Problem 0.40 · Task 0.20 · Method 0.20 · Dataset 0.10 · Contribution 0.10'
-                        : confMethod === 'facet_first_venue_aligned'
-                          ? 'Top-3 bài/hội nghị theo từng facet · 0.20 × 5 (tối ưu 5-Fold CV & Intra-Discipline)'
-                          : '[Tham chiếu lai] Dung hợp z-score Full-text (k = 30, τ = 0.02) + Facet-First Top-3 (β = 0.3)'}
+                    ? 'Chuẩn 5-Fold CV: BERT/TF-IDF (k=30, τ=0.02) · SPECTER2 (k=25, τ=0.05) trên 602 bài Train'
+                    : confMethod === 'fulltext_prior_norm'
+                      ? 'Top-30, τ=0.20, chia mật độ N_v^0.5 — tăng Macro-Hit@3 & cứu nhóm hội nghị Tail'
+                      : confMethod === 'paper_first_equal'
+                        ? 'Trọng số đều 0.20×5 + Dynamic Renorm · BERT Temp-Softmax (k=25, τ=0.20) · SPECTER2 Sum-kNN (k=25)'
+                        : confMethod === 'paper_first_knn'
+                          ? 'Chấm 5-Facet từng bài trước (0.40/0.20/0.20/0.10/0.10 + Dynamic Renorm) → cộng Top-25 bài theo hội nghị'
+                          : confMethod === 'facet_first_top_m'
+                            ? 'Top-m bài/hội nghị theo từng facet (m=2 SPECTER2, m=3 BERT) · Locked w*_ExpB (0.40/0.20/0.20/0.10/0.10)'
+                            : confMethod === 'facet_first_venue_aligned'
+                              ? 'Top-m bài/hội nghị theo từng facet (m=2 SPECTER2, m=3 BERT) · 0.20 × 5 (vượt Full-text +6,79% vùng Intra-Discipline)'
+                              : '[Tham chiếu lai] Dung hợp z-score Full-text Temp-Softmax + Facet-First Top-m (β = 0.3)'}
                 </div>
               </div>
             </div>

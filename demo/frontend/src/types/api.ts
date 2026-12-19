@@ -126,10 +126,12 @@ export interface AnalysisDetail {
   timings: AnalysisTimings;
 }
 
-export type EmbeddingModel = 'tfidf' | 'bert-base' | 'specter2';
-export type PaperRankingMethod = 'whole_text' | 'equal_facets' | 'weighted_facets';
+export type EmbeddingModel = 'tfidf' | 'bert-base' | 'specter2' | 'sbert-mpnet';
+export type PaperRankingMethod = 'whole_text' | 'equal_facets' | 'weighted_facets' | 'bo4_hybrid';
 export type ConferenceRankingMethod =
   | 'fulltext_softmax'
+  | 'fulltext_prior_norm'
+  | 'paper_first_equal'
   | 'paper_first_knn'
   | 'facet_first_top_m'
   | 'facet_first_venue_aligned'

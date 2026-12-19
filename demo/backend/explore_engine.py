@@ -29,6 +29,7 @@ from schemas import (
     FacetKey,
 )
 from service import (
+    BO4_CONFIG_BY_EMB,
     CONF_FACET_FIRST_TOP_M,
     CONF_SOFTMAX_K,
     CONF_SOFTMAX_TAU,
@@ -967,12 +968,28 @@ class ExploreEngine:
         }
         has_any_facet = any(query_masks.get(f, False) for f in FACETS)
 
-        if method == "whole_text" or not has_any_facet:
-            qv = query_vecs.get("whole_text")
-            if qv is not None and query_masks.get("whole_text", False):
-                total_scores = np.clip(corpus_mat["whole_text"] @ qv, 0.0, 1.0)
-            else:
-                total_scores = np.zeros(n_papers, dtype=np.float32)
+        qv_full = query_vecs.get("whole_text")
+        full_sims = (
+            np.clip(corpus_mat["whole_text"] @ qv_full, 0.0, 1.0)
+            if (qv_full is not None and query_masks.get("whole_text", False))
+            else np.zeros(n_papers, dtype=np.float32)
+        )
+        if method == "bo4_hybrid" and has_any_facet:
+            bo4_alpha, bo4_weights = BO4_CONFIG_BY_EMB.get(emb_key, BO4_CONFIG_BY_EMB["sbert-mpnet"])
+            w_scores = np.zeros(n_papers, dtype=np.float32)
+            for f in FACETS:
+                if query_masks.get(f, False):
+                    raw = np.clip(corpus_mat[f] @ query_vecs[f], 0.0, 1.0)
+                    valid = corpus_mask[f]
+                    per_facet_sims[f] = np.where(valid, raw, 0.0)
+                    f_eff = np.where(valid, raw, full_sims)
+                else:
+                    per_facet_sims[f] = np.zeros(n_papers, dtype=np.float32)
+                    f_eff = full_sims
+                w_scores += bo4_weights[f] * f_eff
+            total_scores = bo4_alpha * full_sims + (1.0 - bo4_alpha) * w_scores
+        elif method == "whole_text" or not has_any_facet:
+            total_scores = full_sims
         else:
             weights = {f: 0.20 for f in FACETS} if method == "equal_facets" else FIXED_WEIGHTS
             weighted_sum = np.zeros(n_papers, dtype=np.float32)
@@ -1227,9 +1244,9 @@ class ExploreEngine:
                 offset=offset,
             )
             emb_used = "tfidf"
-        elif emb_key == "specter2" and bool(self.service.dense_corpus.get("specter2")):
-            sp_mat = self.service.dense_corpus["specter2"]
-            sp_mask = self.service.dense_corpus_mask["specter2"]
+        elif emb_key in ("specter2", "sbert-mpnet") and bool(self.service.dense_corpus.get(emb_key)):
+            sp_mat = self.service.dense_corpus[emb_key]
+            sp_mask = self.service.dense_corpus_mask[emb_key]
             pid_to_idx = {pid: idx for idx, pid in enumerate(self.service.corpus_pids)}
             sp_model = None
             mean_vecs: Dict[str, np.ndarray] = {}
@@ -1253,7 +1270,7 @@ class ExploreEngine:
                         )
                         if txt:
                             if sp_model is None:
-                                sp_model = self.service._get_dense_model("specter2")
+                                sp_model = self.service._get_dense_model(emb_key)
                             v = sp_model.encode([txt], normalize_embeddings=True, show_progress_bar=False, convert_to_numpy=True)[0].astype(np.float32)
                             acc += v
                             cnt += 1
@@ -1274,9 +1291,9 @@ class ExploreEngine:
                 method=method,
                 top_k=top_k,
                 offset=offset,
-                emb_key="specter2",
+                emb_key=emb_key,
             )
-            emb_used = "specter2"
+            emb_used = emb_key
         else:
             # Compute 5-Facet Mean Vector User Profile (averaging only PRESENT facets, then L2-normalizing)
             mean_vecs = {}

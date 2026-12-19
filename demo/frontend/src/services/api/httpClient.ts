@@ -261,8 +261,8 @@ export class HttpApiClient implements ApiClient {
 
   exploreGetRecommendations(
     userId: string,
-    embedding: 'bert-base' | 'specter2' | 'tfidf' = 'bert-base',
-    method: 'whole_text' | 'equal_facets' | 'weighted_facets' = 'weighted_facets',
+    embedding: 'bert-base' | 'specter2' | 'sbert-mpnet' | 'tfidf' = 'bert-base',
+    method: 'whole_text' | 'equal_facets' | 'weighted_facets' | 'bo4_hybrid' = 'weighted_facets',
     topK = 18,
     offset = 0
   ): Promise<ExploreRecommendationsResponse> {

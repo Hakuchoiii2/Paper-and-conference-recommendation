@@ -214,7 +214,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--encoder",
-        choices=["all", "bert", "specter2"],
+        choices=["all", "bert", "specter2", "sbert"],
         default="all",
         help="Which dense encoder(s) to build embeddings for (default: all).",
     )
@@ -240,6 +240,13 @@ def main() -> None:
     artifacts_dir = resolve_path(demo_dir, os.environ.get("DEMO_ARTIFACTS_DIR") or env.get("DEMO_ARTIFACTS_DIR") or "../_local/demo_artifacts")
     bert_model_path = cfg("BERT_MODEL_PATH", "../_local/models/bert-base-uncased")
     specter2_model_path = cfg("SPECTER2_MODEL_PATH", "../_local/models/specter2_base")
+    sbert_model_path = cfg("SBERT_MODEL_PATH", "../_local/models/all-mpnet-base-v2")
+    # Force HuggingFace / SentenceTransformers cache onto short Drive E path (avoids Drive C & Windows MAX_PATH)
+    hf_cache = resolve_path(demo_dir, "../_local/hf_cache")
+    hf_cache.mkdir(parents=True, exist_ok=True)
+    os.environ["HF_HOME"] = str(hf_cache)
+    os.environ["HUGGINGFACE_HUB_CACHE"] = str(hf_cache)
+    os.environ["SENTENCE_TRANSFORMERS_HOME"] = str(hf_cache)
     paper_corpus_path = cfg(
         "PAPER_CORPUS_PATH",
         "../data/processed/papers.jsonl",
@@ -307,6 +314,7 @@ def main() -> None:
             artifacts_dir=artifacts_dir,
             bert_model_path=bert_model_path,
             specter2_model_path=specter2_model_path,
+            sbert_model_path=sbert_model_path,
             encoder_choice=args.encoder,
             paper_corpus_rows=paper_corpus_rows,
             conf_train_rows=conf_train_rows,
@@ -532,6 +540,7 @@ def main() -> None:
         artifacts_dir=artifacts_dir,
         bert_model_path=bert_model_path,
         specter2_model_path=specter2_model_path,
+        sbert_model_path=sbert_model_path,
         encoder_choice=args.encoder,
         paper_corpus_rows=paper_corpus_rows,
         conf_train_rows=conf_train_rows,
@@ -542,10 +551,17 @@ def main() -> None:
 
 
 def _load_or_download_st_model(model_path: Path, hf_name: str, device: str):
+    from huggingface_hub import snapshot_download
     from sentence_transformers import SentenceTransformer, models as st_models
 
     if model_path.exists() and (model_path / "modules.json").exists():
         return SentenceTransformer(str(model_path), device=device, model_kwargs={"local_files_only": True})
+    if hf_name.startswith("sentence-transformers/"):
+        model_path.mkdir(parents=True, exist_ok=True)
+        snapshot_download(repo_id=hf_name, local_dir=str(model_path))
+        st = SentenceTransformer(str(model_path), device=device, model_kwargs={"local_files_only": True})
+        print(f"  Downloaded SentenceTransformer directly to {model_path}")
+        return st
     src_name = str(model_path) if model_path.exists() else hf_name
     encoder = st_models.Transformer(src_name)
     pool = st_models.Pooling(encoder.get_word_embedding_dimension(), pooling_mode="mean")
@@ -563,6 +579,7 @@ def _build_dense_embeddings_and_manifest(
     artifacts_dir: Path,
     bert_model_path: Path,
     specter2_model_path: Path,
+    sbert_model_path: Path,
     encoder_choice: str,
     paper_corpus_rows: List[Dict],
     conf_train_rows: List[Dict],
@@ -584,6 +601,8 @@ def _build_dense_embeddings_and_manifest(
         specs.append(("bert_base", bert_model_path, "google-bert/bert-base-uncased"))
     if encoder_choice in ("all", "specter2"):
         specs.append(("specter2", specter2_model_path, "allenai/specter2_base"))
+    if encoder_choice in ("all", "sbert"):
+        specs.append(("sbert_mpnet", sbert_model_path, "sentence-transformers/all-mpnet-base-v2"))
 
     dim = 768
     for tag, m_path, hf_name in specs:
@@ -624,6 +643,8 @@ def _build_dense_embeddings_and_manifest(
         available_encoders.append("google-bert/bert-base-uncased")
     if (artifacts_dir / "corpus_specter2_6fields.npz").exists():
         available_encoders.append("allenai/specter2_base")
+    if (artifacts_dir / "corpus_sbert_mpnet_6fields.npz").exists():
+        available_encoders.append("sentence-transformers/all-mpnet-base-v2")
 
     # [6/6] Write manifest.json
     manifest = {

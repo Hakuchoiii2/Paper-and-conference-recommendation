@@ -13,7 +13,7 @@ import type {
   RuntimeStatus,
 } from '../types/api';
 
-export type ExploreEmbeddingModel = 'bert-base' | 'specter2' | 'tfidf';
+export type ExploreEmbeddingModel = 'bert-base' | 'specter2' | 'sbert-mpnet' | 'tfidf';
 
 interface SystemContextValue {
   baseUrl: string;
@@ -49,11 +49,16 @@ export function SystemProvider({ children }: { children: React.ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [exploreEmbedding, setExploreEmbeddingState] = useState<ExploreEmbeddingModel>(() => {
     const saved = localStorage.getItem('facetrec_explore_embedding');
-    return saved === 'tfidf' || saved === 'bert-base' || saved === 'specter2' ? saved : 'tfidf';
+    return saved === 'tfidf' || saved === 'bert-base' || saved === 'specter2' || saved === 'sbert-mpnet'
+      ? saved
+      : 'tfidf';
   });
   const [explorePaperMethod, setExplorePaperMethodState] = useState<PaperRankingMethod>(() => {
     const saved = localStorage.getItem('facetrec_explore_paper_method');
-    return saved === 'whole_text' || saved === 'equal_facets' || saved === 'weighted_facets'
+    return saved === 'whole_text' ||
+      saved === 'equal_facets' ||
+      saved === 'weighted_facets' ||
+      saved === 'bo4_hybrid'
       ? saved
       : 'whole_text';
   });
@@ -61,6 +66,8 @@ export function SystemProvider({ children }: { children: React.ReactNode }) {
     const saved = localStorage.getItem('facetrec_explore_conf_method');
     if (
       saved === 'fulltext_softmax' ||
+      saved === 'fulltext_prior_norm' ||
+      saved === 'paper_first_equal' ||
       saved === 'paper_first_knn' ||
       saved === 'facet_first_top_m' ||
       saved === 'facet_first_venue_aligned' ||

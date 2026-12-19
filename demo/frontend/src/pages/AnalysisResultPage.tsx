@@ -41,8 +41,9 @@ import type {
   TargetFacet,
 } from '../types/api';
 
-function parseEmbeddingFromScorer(scorer?: string): 'tfidf' | 'bert-base' | 'specter2' {
+function parseEmbeddingFromScorer(scorer?: string): 'tfidf' | 'bert-base' | 'specter2' | 'sbert-mpnet' {
   const s = (scorer || '').toLowerCase();
+  if (s.includes('sbert') || s.includes('mpnet')) return 'sbert-mpnet';
   if (s.includes('specter')) return 'specter2';
   if (s.includes('bert')) return 'bert-base';
   return 'tfidf';
@@ -50,6 +51,7 @@ function parseEmbeddingFromScorer(scorer?: string): 'tfidf' | 'bert-base' | 'spe
 
 function parsePaperMethodFromScorer(scorer?: string): PaperRankingMethod {
   const s = (scorer || '').toLowerCase();
+  if (s.includes('bo4_hybrid')) return 'bo4_hybrid';
   if (s.includes('weighted_facets')) return 'weighted_facets';
   if (s.includes('equal_facets')) return 'equal_facets';
   return 'whole_text';
@@ -57,6 +59,8 @@ function parsePaperMethodFromScorer(scorer?: string): PaperRankingMethod {
 
 function parseConfMethodFromScorer(scorer?: string): ConferenceRankingMethod {
   const s = (scorer || '').toLowerCase();
+  if (s.includes('prior_norm')) return 'fulltext_prior_norm';
+  if (s.includes('paper_first_equal')) return 'paper_first_equal';
   if (s.includes('adaptive_fusion') || s.includes('gated')) return 'adaptive_fusion';
   if (s.includes('facet_first_venue_aligned')) return 'facet_first_venue_aligned';
   if (s.includes('paper_first')) return 'paper_first_knn';
@@ -111,7 +115,7 @@ export function AnalysisResultPage() {
   const [reExtracting, setReExtracting] = useState(false);
   const [reExtractError, setReExtractError] = useState<string | null>(null);
 
-  const [rankEmbedding, setRankEmbedding] = useState<'tfidf' | 'bert-base' | 'specter2'>(exploreEmbedding);
+  const [rankEmbedding, setRankEmbedding] = useState<'tfidf' | 'bert-base' | 'specter2' | 'sbert-mpnet'>(exploreEmbedding);
   const [rankPaperMethod, setRankPaperMethod] = useState<PaperRankingMethod>(explorePaperMethod);
   const [rankConfMethod, setRankConfMethod] = useState<ConferenceRankingMethod>(exploreConfMethod);
   const [rankTargetFacet, setRankTargetFacet] = useState<TargetFacet>(
@@ -290,7 +294,7 @@ export function AnalysisResultPage() {
   const activeExtractorModel = runtime?.loaded_model_key || 'Qwen3-4B';
 
   const handleRerankChange = async (next: {
-    embedding?: 'tfidf' | 'bert-base' | 'specter2';
+    embedding?: 'tfidf' | 'bert-base' | 'specter2' | 'sbert-mpnet';
     paperMethod?: PaperRankingMethod;
     confMethod?: ConferenceRankingMethod;
     targetFacet?: TargetFacet;
@@ -697,13 +701,14 @@ export function AnalysisResultPage() {
                     value={rankEmbedding}
                     disabled={reranking}
                     onChange={(e) =>
-                      handleRerankChange({ embedding: e.target.value as 'tfidf' | 'bert-base' | 'specter2' })
+                      handleRerankChange({ embedding: e.target.value as 'tfidf' | 'bert-base' | 'specter2' | 'sbert-mpnet' })
                     }
                     className="h-7 rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none disabled:opacity-60"
                   >
                     <option value="tfidf">TF-IDF</option>
-                    <option value="bert-base">BERT-base (768d)</option>
+                    <option value="sbert-mpnet">Sentence-BERT mpnet (768d)</option>
                     <option value="specter2">SPECTER2 (768d)</option>
+                    <option value="bert-base">BERT-base (768d)</option>
                   </select>
                 </div>
 
@@ -751,9 +756,10 @@ export function AnalysisResultPage() {
                       }
                       className="h-7 rounded-md border border-blue-200 bg-white px-2 text-xs font-medium text-blue-800 focus:border-blue-500 focus:outline-none disabled:opacity-60"
                     >
-                      <option value="whole_text">Toàn văn (Full-Text)</option>
-                      <option value="equal_facets">5-Facet Trọng số đều (0.2 × 5)</option>
-                      <option value="weighted_facets">5-Facet Có trọng số (0.45/0.2/0.05/0.25/0.05)</option>
+                      <option value="whole_text">BO1 · Toàn văn (Full-Text)</option>
+                      <option value="bo4_hybrid">BO4 · Lai Toàn văn + 5-Facet</option>
+                      <option value="equal_facets">BO2 · 5-Facet Trọng số đều (0.2 × 5)</option>
+                      <option value="weighted_facets">BO3 · 5-Facet Có trọng số</option>
                     </select>
                   </div>
                 </div>
@@ -912,7 +918,9 @@ export function AnalysisResultPage() {
                       }
                       className="h-7 rounded-md border border-indigo-200 bg-white px-2 text-xs font-medium text-indigo-800 focus:border-indigo-500 focus:outline-none disabled:opacity-60"
                     >
-                      <option value="fulltext_softmax">Full-text temp_softmax</option>
+                      <option value="fulltext_softmax">Full-text Temp-Softmax</option>
+                      <option value="fulltext_prior_norm">Full-text Prior-Norm (Tail)</option>
+                      <option value="paper_first_equal">Paper-First Equal-weight (0.20×5)</option>
                       <option value="paper_first_knn">Paper-First Sum-kNN (k=25)</option>
                       <option value="facet_first_top_m">Facet-First Top-m (Locked Exp B)</option>
                       <option value="facet_first_venue_aligned">Facet-First Top-m (Venue-Aligned 0.2×5)</option>

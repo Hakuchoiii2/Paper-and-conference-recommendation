@@ -54,9 +54,15 @@ FACETS: List[FacetKey] = ["problem", "task", "method", "dataset", "contribution"
 FIELDS: List[str] = ["whole_text", *FACETS]
 VALID_TARGET_FACETS = ("overall", *FACETS)
 
-# Chuẩn Exp-B Multifacet v1 (BF4: beta * G + (1 - beta) * F_t, fallback F_t -> G)
+# Chuẩn Exp-B Multifacet v1 (BF4: beta * G + (1 - beta) * F_t, BO4: alpha * G + (1 - alpha) * W, fallback F_i -> G)
 BF4_BETA_DENSE: float = 0.8
 BF4_BETA_TFIDF: float = 0.7
+BO4_CONFIG_BY_EMB: Dict[str, Tuple[float, Dict[FacetKey, float]]] = {
+    "sbert-mpnet": (0.9, {"problem": 0.20, "task": 0.20, "method": 0.20, "dataset": 0.40, "contribution": 0.00}),
+    "bert-base": (0.9, {"problem": 0.20, "task": 0.20, "method": 0.20, "dataset": 0.40, "contribution": 0.00}),
+    "specter2": (0.8, {"problem": 0.00, "task": 0.40, "method": 0.00, "dataset": 0.30, "contribution": 0.30}),
+    "tfidf": (0.7, {"problem": 0.70, "task": 0.30, "method": 0.00, "dataset": 0.00, "contribution": 0.00}),
+}
 FACET_DISPLAY_LABELS: Dict[FacetKey, str] = {
     "problem": "Problem",
     "task": "Task",
@@ -74,11 +80,17 @@ FIXED_WEIGHTS: Dict[FacetKey, float] = {
     "contribution": 0.05,
 }
 
-# Chuẩn Conference Recommendation v2 (feat/conf-v2)
+# Chuẩn Conference Recommendation (khớp docs/CONFERENCE_SLIDE_OUTLINE.md — 5-Fold Stratified CV)
 CONF_SOFTMAX_K: int = 30
 CONF_SOFTMAX_TAU: float = 0.02
+CONF_SPECTER_SOFTMAX_K: int = 25
+CONF_SPECTER_SOFTMAX_TAU: float = 0.05
+CONF_PRIOR_NORM_K: int = 30
+CONF_PRIOR_NORM_TAU: float = 0.20
+CONF_PRIOR_NORM_ALPHA: float = 0.5
 CONF_PAPER_FIRST_K: int = 25
 CONF_FACET_FIRST_TOP_M: int = 3
+CONF_SPECTER_FACET_FIRST_TOP_M: int = 2
 CONF_ADAPTIVE_BETA: float = 0.3
 CONF_LOCKED_WEIGHTS: Dict[FacetKey, float] = {
     "problem": 0.40,
@@ -96,11 +108,14 @@ CONF_VENUE_ALIGNED_WEIGHTS: Dict[FacetKey, float] = {
 }
 CONF_METHOD_ALIASES: Dict[str, str] = {
     "whole_text_knn": "fulltext_softmax",
+    "prior_norm": "fulltext_prior_norm",
     "flat_facet_knn": "facet_first_top_m",
     "gated_knn": "adaptive_fusion",
 }
 VALID_CONF_METHODS = (
     "fulltext_softmax",
+    "fulltext_prior_norm",
+    "paper_first_equal",
     "paper_first_knn",
     "facet_first_top_m",
     "facet_first_venue_aligned",
@@ -132,6 +147,8 @@ def normalize_target_facet(raw: Optional[str]) -> str:
 
 def normalize_embedding_model(raw: Optional[str]) -> str:
     low = (raw or "tfidf").strip().lower()
+    if "sbert" in low or "mpnet" in low:
+        return "sbert-mpnet"
     if "specter" in low:
         return "specter2"
     if "bert" in low or "dense" in low:
@@ -344,12 +361,17 @@ class DemoBackendService:
         return resolve_path(self.demo_dir, val)
 
     def _get_dense_model(self, emb_key: str = "bert-base"):
-        emb_key = "specter2" if "specter" in (emb_key or "").lower() else "bert-base"
+        emb_key = normalize_embedding_model(emb_key)
+        if emb_key == "tfidf":
+            emb_key = "bert-base"
         if emb_key not in self._dense_models:
             import torch
             from sentence_transformers import SentenceTransformer, models as st_models
 
-            if emb_key == "specter2":
+            if emb_key == "sbert-mpnet":
+                model_path = self._cfg_path("SBERT_MODEL_PATH", "../_local/models/all-mpnet-base-v2")
+                hf_fallback = "sentence-transformers/all-mpnet-base-v2"
+            elif emb_key == "specter2":
                 model_path = self._cfg_path("SPECTER2_MODEL_PATH", "../_local/models/specter2_base")
                 hf_fallback = "allenai/specter2_base"
             else:
@@ -373,6 +395,8 @@ class DemoBackendService:
                     local_files_only=True,
                     model_kwargs={"local_files_only": True, "low_cpu_mem_usage": False},
                 )
+            elif emb_key == "sbert-mpnet":
+                loaded = SentenceTransformer(hf_fallback, device=device)
             else:
                 src_name = str(model_path) if model_path.exists() else hf_fallback
                 encoder = st_models.Transformer(
@@ -492,8 +516,12 @@ class DemoBackendService:
                 precomputed_analyses={mk: f"ana_pre_{ex_id}_{mk}" for mk in avail_models},
             )
 
-        # 5. Load precomputed 6-field dense matrices for BERT-base-uncased and SPECTER2
-        for emb_key, file_tag in (("bert-base", "bert_base"), ("specter2", "specter2")):
+        # 5. Load precomputed 6-field dense matrices for BERT-base, SPECTER2, and Sentence-BERT (all-mpnet-base-v2)
+        for emb_key, file_tag in (
+            ("bert-base", "bert_base"),
+            ("specter2", "specter2"),
+            ("sbert-mpnet", "sbert_mpnet"),
+        ):
             corpus_dense_path = artifacts_dir / f"corpus_{file_tag}_6fields.npz"
             train_dense_path = artifacts_dir / f"conf_train_{file_tag}_6fields.npz"
             centroids_dense_path = artifacts_dir / f"conf_centroids_{file_tag}.npz"
@@ -711,7 +739,7 @@ class DemoBackendService:
 
         emb_key = normalize_embedding_model(embedding_model)
         use_dense = (
-            emb_key in ("bert-base", "specter2")
+            emb_key in ("bert-base", "specter2", "sbert-mpnet")
             and bool(self.dense_corpus.get(emb_key))
             and bool(self.dense_conf_train.get(emb_key))
         )
@@ -758,8 +786,8 @@ class DemoBackendService:
         corpus_mask = self.dense_corpus_mask[emb_key]
         train_mat = self.dense_conf_train[emb_key]
         train_mask = self.dense_conf_train_mask[emb_key]
-        emb_slug = "specter2" if emb_key == "specter2" else "bert"
-        emb_scorer_tag = "specter2" if emb_key == "specter2" else "bert_base"
+        emb_slug = "sbert_mpnet" if emb_key == "sbert-mpnet" else ("specter2" if emb_key == "specter2" else "bert")
+        emb_scorer_tag = "sbert_mpnet" if emb_key == "sbert-mpnet" else ("specter2" if emb_key == "specter2" else "bert_base")
 
         q_vecs: Dict[str, Optional[np.ndarray]] = {}
         non_empty_fields = [f for f in FIELDS if q_texts.get(f)]
@@ -805,6 +833,23 @@ class DemoBackendService:
                 facet_t_eff = full_sims
             total_scores = beta * full_sims + (1.0 - beta) * facet_t_eff
             paper_score_unit = f"bf4_{target_facet}_{emb_slug}_cosine (0–1)"
+        elif paper_method == "bo4_hybrid" and has_any_facet:
+            bo4_alpha, bo4_weights = BO4_CONFIG_BY_EMB.get(emb_key, BO4_CONFIG_BY_EMB["sbert-mpnet"])
+            w_scores = np.zeros(n_papers, dtype=np.float32)
+            for f_key in FACETS:
+                w_f = bo4_weights[f_key]
+                if w_f <= 0.0:
+                    continue
+                qv = q_vecs.get(f_key)
+                if qv is not None:
+                    raw = np.clip(corpus_mat[f_key] @ qv, 0.0, 1.0)
+                    valid = corpus_mask[f_key]
+                    f_eff = np.where(valid, raw, full_sims)
+                else:
+                    f_eff = full_sims
+                w_scores += w_f * f_eff
+            total_scores = bo4_alpha * full_sims + (1.0 - bo4_alpha) * w_scores
+            paper_score_unit = f"bo4_hybrid_{emb_slug}_cosine (0–1)"
         elif paper_method == "whole_text" or not has_any_facet:
             total_scores = full_sims
             paper_score_unit = f"whole_text_{emb_slug}_cosine (0–1)"
@@ -925,18 +970,24 @@ class DemoBackendService:
 
         # 1. Paper Recommendation (Overall BO or Facet-specific BF4 matching exp_b/multifacet_v1)
         use_bf4 = target_facet in FACETS
-        use_whole = (not use_bf4) and (paper_method == "whole_text" or not has_any_facet)
+        use_bo4 = (not use_bf4) and paper_method == "bo4_hybrid" and has_any_facet
+        use_whole = (not use_bf4) and (not use_bo4) and (paper_method == "whole_text" or not has_any_facet)
         weights = {f: 0.20 for f in FACETS} if paper_method == "equal_facets" else FIXED_WEIGHTS
+        bo4_alpha, bo4_weights = BO4_CONFIG_BY_EMB["tfidf"]
         paper_score_unit = (
             f"bf4_{target_facet}_tfidf_cosine (0–1)"
             if use_bf4
             else (
-                "whole_text_tfidf_cosine (0–1)"
-                if use_whole
+                "bo4_hybrid_tfidf_cosine (0–1)"
+                if use_bo4
                 else (
-                    "equal_5facet_tfidf_cosine (0–1)"
-                    if paper_method == "equal_facets"
-                    else "weighted_5facet_tfidf_cosine (0–1)"
+                    "whole_text_tfidf_cosine (0–1)"
+                    if use_whole
+                    else (
+                        "equal_5facet_tfidf_cosine (0–1)"
+                        if paper_method == "equal_facets"
+                        else "weighted_5facet_tfidf_cosine (0–1)"
+                    )
                 )
             )
         )
@@ -953,6 +1004,21 @@ class DemoBackendService:
                 f_t = sparse_cosine(qv_t, cv_t) if (qv_t and cv_t) else g_score
                 score = BF4_BETA_TFIDF * g_score + (1.0 - BF4_BETA_TFIDF) * f_t
                 supporting = [target_facet]  # type: ignore[list-item]
+            elif use_bo4:
+                g_score = sparse_cosine(q_vecs["whole_text"], self.corpus_tfidf["whole_text"][i])
+                w_val = 0.0
+                facet_scores_bo4: Dict[FacetKey, float] = {}
+                for f_key in FACETS:
+                    qv = q_vecs[f_key]
+                    cv = self.corpus_tfidf[f_key][i]
+                    s_f = sparse_cosine(qv, cv) if (qv and cv) else g_score
+                    facet_scores_bo4[f_key] = s_f if (qv and cv) else 0.0
+                    w_val += bo4_weights[f_key] * s_f
+                score = bo4_alpha * g_score + (1.0 - bo4_alpha) * w_val
+                supporting = sorted(
+                    [f for f in FACETS if facet_scores_bo4[f] > 0.0],
+                    key=lambda f: -facet_scores_bo4[f],
+                )[:3] or ["problem", "task"]
             elif use_whole:
                 score = sparse_cosine(q_vecs["whole_text"], self.corpus_tfidf["whole_text"][i])
                 supporting = ["problem", "task", "method"]
@@ -1073,20 +1139,26 @@ class DemoBackendService:
             cid = self.conf_train_pool[i]["conference_id"]
             venue_indices[cid].append(i)
 
+        # Encoder-specific CV-locked hyperparameters (CONFERENCE_SLIDE_OUTLINE.md — Slide Backup)
+        is_specter = emb_label == "specter2"
+        softmax_k = CONF_SPECTER_SOFTMAX_K if is_specter else CONF_SOFTMAX_K
+        softmax_tau = CONF_SPECTER_SOFTMAX_TAU if is_specter else CONF_SOFTMAX_TAU
+        facet_top_m = CONF_SPECTER_FACET_FIRST_TOP_M if is_specter else CONF_FACET_FIRST_TOP_M
+
         # ------------------------------------------------------------------
-        # 1. Full-text temp_softmax (k=30, tau=0.02)
+        # 1a. Full-text temp_softmax (BERT/TF-IDF: k=30, tau=0.02; SPECTER2: k=25, tau=0.05)
         # ------------------------------------------------------------------
         whole_rows: List[Tuple[float, str, int]] = [
             (float(train_whole_sims[i]), self.conf_train_pool[i]["paper_id"], i)
             for i in valid_indices
         ]
         whole_rows.sort(key=lambda x: (-x[0], x[1]))
-        top_k_whole = whole_rows[:CONF_SOFTMAX_K]
+        top_k_whole = whole_rows[:softmax_k]
 
         fulltext_scores: Dict[str, float] = {cid: 0.0 for cid in self.conf_cids}
         if top_k_whole:
             max_sim = top_k_whole[0][0]
-            exps = [math.exp((sim - max_sim) / CONF_SOFTMAX_TAU) for sim, _, _ in top_k_whole]
+            exps = [math.exp((sim - max_sim) / softmax_tau) for sim, _, _ in top_k_whole]
             total_exp = sum(exps)
             if total_exp > 0.0:
                 for (_, _, idx), weight in zip(top_k_whole, exps):
@@ -1095,7 +1167,74 @@ class DemoBackendService:
                         fulltext_scores[cid] += weight / total_exp
 
         # ------------------------------------------------------------------
-        # 2. Paper-First Sum-kNN (k=25) with Locked w*_ExpB & Dynamic Renorm
+        # 1b. Full-text Prior-Norm (k=30, tau=0.20, alpha=0.5 — rescues Tail venues)
+        # ------------------------------------------------------------------
+        top_k_prior = whole_rows[:CONF_PRIOR_NORM_K]
+        prior_raw: Dict[str, float] = {cid: 0.0 for cid in self.conf_cids}
+        if top_k_prior:
+            max_sim_p = top_k_prior[0][0]
+            exps_p = [math.exp((sim - max_sim_p) / CONF_PRIOR_NORM_TAU) for sim, _, _ in top_k_prior]
+            total_exp_p = sum(exps_p)
+            if total_exp_p > 0.0:
+                for (_, _, idx), weight in zip(top_k_prior, exps_p):
+                    cid = self.conf_train_pool[idx]["conference_id"]
+                    if cid in prior_raw:
+                        prior_raw[cid] += weight / total_exp_p
+        prior_adjusted: Dict[str, float] = {}
+        for cid in self.conf_cids:
+            v_cnt = max(1, len(venue_indices.get(cid, [])))
+            prior_adjusted[cid] = prior_raw[cid] / (v_cnt ** CONF_PRIOR_NORM_ALPHA)
+        total_prior_adj = sum(prior_adjusted.values())
+        prior_norm_scores: Dict[str, float] = {
+            cid: (prior_adjusted[cid] / total_prior_adj if total_prior_adj > 0.0 else 0.0)
+            for cid in self.conf_cids
+        }
+
+        # ------------------------------------------------------------------
+        # 2a. Paper-First Equal-weight (0.20 x 5 + Dynamic Renorm)
+        #     - BERT/TF-IDF: Temp-Softmax (k=25, tau=0.20)
+        #     - SPECTER2: Sum-kNN (k=25)
+        # ------------------------------------------------------------------
+        paper_equal_rows: List[Tuple[float, str, int]] = []
+        for i in valid_indices:
+            num = 0.0
+            den = 0.0
+            for f_key in FACETS:
+                s_f = float(train_facet_sims[f_key][i])
+                if s_f >= 0.0:
+                    num += 0.20 * s_f
+                    den += 0.20
+            if den > 0.0:
+                paper_equal_rows.append((num / den, self.conf_train_pool[i]["paper_id"], i))
+        paper_equal_rows.sort(key=lambda x: (-x[0], x[1]))
+        top_k_pe = paper_equal_rows[:CONF_PAPER_FIRST_K]
+        paper_equal_raw: Dict[str, float] = {cid: 0.0 for cid in self.conf_cids}
+        if top_k_pe:
+            if is_specter:
+                total_pe = 0.0
+                for sim, _, idx in top_k_pe:
+                    cid = self.conf_train_pool[idx]["conference_id"]
+                    if cid in paper_equal_raw:
+                        paper_equal_raw[cid] += sim
+                        total_pe += sim
+                paper_equal_display: Dict[str, float] = {
+                    cid: (paper_equal_raw[cid] / total_pe if total_pe > 0.0 else 0.0)
+                    for cid in self.conf_cids
+                }
+            else:
+                max_pe = top_k_pe[0][0]
+                exps_pe = [math.exp((sim - max_pe) / 0.20) for sim, _, _ in top_k_pe]
+                tot_exp_pe = sum(exps_pe)
+                for (_, _, idx), wt in zip(top_k_pe, exps_pe):
+                    cid = self.conf_train_pool[idx]["conference_id"]
+                    if cid in paper_equal_raw and tot_exp_pe > 0.0:
+                        paper_equal_raw[cid] += wt / tot_exp_pe
+                paper_equal_display = dict(paper_equal_raw)
+        else:
+            paper_equal_display = {cid: 0.0 for cid in self.conf_cids}
+
+        # ------------------------------------------------------------------
+        # 2b. Paper-First Sum-kNN (k=25) with Locked w*_ExpB & Dynamic Renorm
         # ------------------------------------------------------------------
         paper_first_rows: List[Tuple[float, str, int]] = []
         for i in valid_indices:
@@ -1161,7 +1300,7 @@ class DemoBackendService:
                 )
                 if not valid_f_sims:
                     continue
-                m_eff = min(CONF_FACET_FIRST_TOP_M, len(valid_f_sims))
+                m_eff = min(facet_top_m, len(valid_f_sims))
                 r_vf = sum(s for s, _ in valid_f_sims[:m_eff]) / m_eff
                 per_f_scores[f_key] = r_vf
 
@@ -1226,7 +1365,7 @@ class DemoBackendService:
 
         active_weights = (
             CONF_VENUE_ALIGNED_WEIGHTS
-            if conf_method == "facet_first_venue_aligned"
+            if conf_method in ("facet_first_venue_aligned", "paper_first_equal")
             else CONF_LOCKED_WEIGHTS
         )
 
@@ -1242,7 +1381,7 @@ class DemoBackendService:
                 per_facet_row: Dict[FacetKey, float] = {
                     f_key: float(train_facet_sims[f_key][i]) for f_key in FACETS
                 }
-                if conf_method == "fulltext_softmax":
+                if conf_method in ("fulltext_softmax", "fulltext_prior_norm"):
                     sim = float(train_whole_sims[i])
                     top_f: List[FacetKey] = []
                 else:
@@ -1278,6 +1417,16 @@ class DemoBackendService:
                 sort_key = fulltext_scores[cid]
                 display_score = fulltext_scores[cid]
                 prominent: List[FacetKey] = []
+            elif conf_method == "fulltext_prior_norm":
+                sort_key = prior_norm_scores[cid]
+                display_score = prior_norm_scores[cid]
+                prominent = []
+            elif conf_method == "paper_first_equal":
+                sort_key = paper_equal_raw[cid]
+                display_score = paper_equal_display[cid]
+                prominent = [
+                    f for f, _ in sorted(per_f.items(), key=lambda x: -x[1] * CONF_VENUE_ALIGNED_WEIGHTS[x[0]])[:3]
+                ]
             elif conf_method == "paper_first_knn":
                 sort_key = paper_first_raw[cid]
                 display_score = paper_first_display[cid]
@@ -1456,7 +1605,7 @@ class DemoBackendService:
         target_facet = normalize_target_facet(getattr(req, "target_facet", "overall"))
         needs_facets = not (
             paper_method == "whole_text"
-            and conf_method == "fulltext_softmax"
+            and conf_method in ("fulltext_softmax", "fulltext_prior_norm")
             and target_facet == "overall"
         )
 
@@ -1809,10 +1958,13 @@ class DemoBackendService:
             )
             score_unit = f"bf4_{t_facet}_{emb}_cosine (0–1)"
         else:
+            bo4_alpha, bo4_w = BO4_CONFIG_BY_EMB.get(emb, BO4_CONFIG_BY_EMB["sbert-mpnet"])
+            bo4_w_str = "/".join(f"{int(round(bo4_w[f] * 100))}%" for f in FACETS)
             notes = {
                 "whole_text": f"Tổng thể — Toàn văn (BO1): so sánh trực tiếp Title + Abstract trên 4,210 bài corpus ({emb}).",
                 "equal_facets": f"Tổng thể — 5-Facet Trọng số đều (BO2: 0.2 × 5) trên 4,210 bài corpus ({emb}).",
-                "weighted_facets": f"Tổng thể — 5-Facet Có trọng số (Problem 0.45, Task 0.20, Method 0.05, Dataset 0.25, Contribution 0.05) trên 4,210 bài corpus ({emb}).",
+                "weighted_facets": f"Tổng thể — 5-Facet Có trọng số (BO3: Problem 0.45, Task 0.20, Method 0.05, Dataset 0.25, Contribution 0.05) trên 4,210 bài corpus ({emb}).",
+                "bo4_hybrid": f"Tổng thể — BO4 Lai ({bo4_alpha:.1f} × Toàn văn + {1.0 - bo4_alpha:.1f} × 5-Facet [{bo4_w_str}], fallback sang Toàn văn nếu thiếu facet) trên 4,210 bài corpus ({emb}).",
             }
             scorer_note = notes.get(p_method, notes["whole_text"])
             score_unit = f"{p_method}_{emb}_cosine (0–1)"
@@ -1837,12 +1989,20 @@ class DemoBackendService:
         meta = self.analysis_meta.get(analysis_id, {})
         emb = meta.get("embedding", "tfidf")
         c_method = normalize_conf_method(meta.get("conf_method", "fulltext_softmax"))
+        is_specter = emb == "specter2"
+        sm_k = CONF_SPECTER_SOFTMAX_K if is_specter else CONF_SOFTMAX_K
+        sm_tau = CONF_SPECTER_SOFTMAX_TAU if is_specter else CONF_SOFTMAX_TAU
+        ff_m = CONF_SPECTER_FACET_FIRST_TOP_M if is_specter else CONF_FACET_FIRST_TOP_M
         disclaimers = {
-            "fulltext_softmax": "Full-text temp_softmax (Top-30 láng giềng toàn văn, τ=0.02 từ 602 bài Train 1982–2015). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
-            "paper_first_knn": "Paper-First Sum-kNN (Top-25 bài giống nhất theo 5-Facet với trọng số khóa Exp B 0.40/0.20/0.20/0.10/0.10 từ 602 bài Train). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
-            "facet_first_top_m": "Facet-First Top-m (m=3 bài gần nhất/hội nghị theo từng facet, trọng số khóa Exp B 0.40/0.20/0.20/0.10/0.10 từ 602 bài Train). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
-            "facet_first_venue_aligned": "Facet-First Top-m Venue-Aligned (m=3 bài gần nhất/hội nghị theo từng facet, trọng số tối ưu 5-Fold CV 0.20×5 từ 602 bài Train). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
-            "adaptive_fusion": "[Tham chiếu lai] Coverage-Aware Adaptive Fusion (β=0.3 kết hợp Full-text temp_softmax + Facet-First Top-m theo độ phủ facet). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
+            "fulltext_softmax": f"Full-text Temp-Softmax (Top-{sm_k} láng giềng toàn văn, τ={sm_tau} trên 602 bài Train 1982–2015 · chuẩn 5-Fold CV). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
+            "fulltext_prior_norm": f"Full-text Prior-Norm (Top-{CONF_PRIOR_NORM_K}, τ={CONF_PRIOR_NORM_TAU}, α={CONF_PRIOR_NORM_ALPHA} — chia mật độ hội nghị giúp cứu nhóm hội nghị Tail & tăng Macro-Hit@3). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
+            "paper_first_equal": (
+                f"Paper-First Equal-weight (0.20×5 + Dynamic Renorm · {'Sum-kNN k=25' if is_specter else 'Temp-Softmax k=25, τ=0.20'} trên 602 bài Train — chuẩn Slide 3). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài."
+            ),
+            "paper_first_knn": "Paper-First Sum-kNN (Top-25 bài giống nhất theo 5-Facet với trọng số khóa Exp B 0.40/0.20/0.20/0.10/0.10 + Dynamic Renormalization từ 602 bài Train). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
+            "facet_first_top_m": f"Facet-First Top-m (m={ff_m} bài gần nhất/hội nghị theo từng facet, trọng số khóa Exp B 0.40/0.20/0.20/0.10/0.10 + Dynamic Renormalization từ 602 bài Train). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
+            "facet_first_venue_aligned": f"Facet-First Top-m Venue-Aligned (m={ff_m} bài gần nhất/hội nghị theo từng facet, trọng số 0.20×5 — vượt trội Full-text ở vùng nhập nhằng nội ngành Intra-Discipline). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
+            "adaptive_fusion": f"[Tham chiếu lai] Coverage-Aware Adaptive Fusion (β=0.3 kết hợp Full-text Temp-Softmax + Facet-First Top-{ff_m} theo độ phủ facet). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
         }
         return ConferenceRankingResponse(
             analysis_id=analysis_id,
@@ -1958,7 +2118,7 @@ class DemoBackendService:
             else CONF_LOCKED_WEIGHTS
         )
         exact_venue_facet_scores = self.conf_venue_facet_scores.get(analysis_id, {}).get(conference_id, {})
-        if c_method != "fulltext_softmax":
+        if c_method not in ("fulltext_softmax", "fulltext_prior_norm"):
             for f_key in FACETS:
                 q_out = ana.facets[f_key]
                 if f_key in exact_venue_facet_scores:
@@ -1998,16 +2158,25 @@ class DemoBackendService:
                     )
                 )
 
+        emb = meta.get("embedding", "tfidf")
+        is_specter = emb == "specter2"
+        sm_k = CONF_SPECTER_SOFTMAX_K if is_specter else CONF_SOFTMAX_K
+        sm_tau = CONF_SPECTER_SOFTMAX_TAU if is_specter else CONF_SOFTMAX_TAU
+        ff_m = CONF_SPECTER_FACET_FIRST_TOP_M if is_specter else CONF_FACET_FIRST_TOP_M
         formula_map = {
-            "fulltext_softmax": "Full-text temp_softmax: So sánh trực tiếp Title + Abstract với 602 bài Train (1982–2015), lấy Top-30 láng giềng bỏ phiếu softmax (τ = 0.02).",
+            "fulltext_softmax": f"Full-text Temp-Softmax: So sánh trực tiếp Title + Abstract với 602 bài Train (1982–2015), lấy Top-{sm_k} láng giềng bỏ phiếu softmax (τ = {sm_tau}).",
+            "fulltext_prior_norm": f"Full-text Prior-Norm: Lấy Top-{CONF_PRIOR_NORM_K} láng giềng toàn văn (τ = {CONF_PRIOR_NORM_TAU}) rồi chia cho mật độ bài lịch sử của từng hội nghị (N_v^{CONF_PRIOR_NORM_ALPHA}) để cứu nhóm hội nghị Tail.",
+            "paper_first_equal": f"Paper-First Equal-weight (0.20 × 5 + Dynamic Renormalization): Chấm điểm cặp bài báo theo trọng số đều 5 facets rồi tổng hợp {'Sum-kNN (k=25)' if is_specter else 'Temp-Softmax (k=25, τ=0.20)'} theo hội nghị.",
             "paper_first_knn": "Paper-First Sum-kNN (k = 25): Chấm điểm cặp bài báo trên 5 facets (trọng số khóa Exp B: Problem 0.40, Task 0.20, Method 0.20, Dataset 0.10, Contribution 0.10, tái chuẩn hóa mẫu số động) rồi cộng điểm Top-25 bài giống nhất theo hội nghị.",
-            "facet_first_top_m": "Facet-First Top-m (m = 3): Với từng facet, lấy trung bình Top-3 bài Train giống nhất thuộc hội nghị, tổng hợp theo trọng số khóa Exp B (Problem 0.40, Task 0.20, Method 0.20, Dataset 0.10, Contribution 0.10).",
-            "facet_first_venue_aligned": "Facet-First Top-m Venue-Aligned (m = 3): Với từng facet, lấy trung bình Top-3 bài Train giống nhất thuộc hội nghị, tổng hợp theo trọng số tối ưu 5-Fold CV (0.20 × 5, vượt trội ở vùng nhập nhằng nội ngành).",
-            "adaptive_fusion": "[Tham chiếu lai] Coverage-Aware Adaptive Fusion (β = 0.3): Dung hợp z-score giữa Full-text temp_softmax (k = 30, τ = 0.02) và Facet-First Top-m (m = 3) theo độ phủ facet g(q) của bản thảo.",
+            "facet_first_top_m": f"Facet-First Top-m (m = {ff_m}): Với từng facet, lấy trung bình Top-{ff_m} bài Train giống nhất thuộc hội nghị, tổng hợp theo trọng số khóa Exp B (Problem 0.40, Task 0.20, Method 0.20, Dataset 0.10, Contribution 0.10) + Dynamic Renormalization.",
+            "facet_first_venue_aligned": f"Facet-First Top-m Venue-Aligned (m = {ff_m}): Với từng facet, lấy trung bình Top-{ff_m} bài Train giống nhất thuộc hội nghị, tổng hợp theo trọng số tối ưu 5-Fold CV (0.20 × 5 — thắng Full-text +6,79 điểm % trên SPECTER2 ở vùng Intra-Discipline).",
+            "adaptive_fusion": f"[Tham chiếu lai] Coverage-Aware Adaptive Fusion (β = 0.3): Dung hợp z-score giữa Full-text Temp-Softmax (k = {sm_k}, τ = {sm_tau}) và Facet-First Top-{ff_m} theo độ phủ facet g(q) của bản thảo.",
         }
         method_label_map = {
-            "fulltext_softmax": "Full-text temp_softmax",
-            "paper_first_knn": "Paper-First Sum-kNN",
+            "fulltext_softmax": "Full-text Temp-Softmax",
+            "fulltext_prior_norm": "Full-text Prior-Norm (Cứu nhóm Tail)",
+            "paper_first_equal": "Paper-First Equal-weight (0.20 × 5)",
+            "paper_first_knn": "Paper-First Sum-kNN (Locked Exp B)",
             "facet_first_top_m": "Facet-First Top-m (Locked Exp B)",
             "facet_first_venue_aligned": "Facet-First Top-m (Venue-Aligned)",
             "adaptive_fusion": "Coverage-Aware Adaptive Fusion [Tham chiếu lai]",

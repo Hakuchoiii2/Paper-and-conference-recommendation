@@ -279,14 +279,27 @@ class SearchIntentRouter:
         for pid in ordered_ids:
             cfg = self._resolve_provider_config(pid, env, timeout_sec=5.0)
             if pid in chain or cfg["configured"]:
-                options.append(
-                    {
-                        "id": pid,
-                        "label": PROVIDER_DISPLAY_LABELS.get(pid, pid),
-                        "model": cfg["model"],
-                        "configured": bool(cfg["configured"]),
-                    }
-                )
+                models_list: List[str] = cfg.get("models") or ([cfg["model"]] if cfg.get("model") else [])
+                base_label = PROVIDER_DISPLAY_LABELS.get(pid, pid)
+                if len(models_list) > 1:
+                    for m_name in models_list:
+                        options.append(
+                            {
+                                "id": f"{pid}:{m_name}",
+                                "label": base_label,
+                                "model": m_name,
+                                "configured": bool(cfg["configured"]),
+                            }
+                        )
+                else:
+                    options.append(
+                        {
+                            "id": pid,
+                            "label": base_label,
+                            "model": cfg["model"],
+                            "configured": bool(cfg["configured"]),
+                        }
+                    )
         options.append(
             {
                 "id": "disabled",
@@ -489,12 +502,19 @@ class SearchIntentRouter:
         t0 = time.perf_counter()
         q = " ".join((query or "").split()).strip()
         env = self._get_env()
-        override = (provider_override or "auto").strip().lower()
+        override = (provider_override or "auto").strip()
+        override_low = override.lower()
+        pinned_model: Optional[str] = None
 
-        if override in ("disabled", "none", "off"):
+        if override_low in ("disabled", "none", "off"):
             providers: List[str] = []
-        elif override and override != "auto":
-            providers = [override]
+        elif override_low and override_low != "auto":
+            if ":" in override:
+                p_part, m_part = override.split(":", 1)
+                providers = [p_part.strip().lower()]
+                pinned_model = m_part.strip() or None
+            else:
+                providers = [override_low]
         else:
             providers = self._resolve_provider_list(env)
 
@@ -532,7 +552,7 @@ class SearchIntentRouter:
                 "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
 
-        chain_sig = ",".join(providers)
+        chain_sig = f"{','.join(providers)}:{pinned_model or ''}"
         cache_key = (chain_sig, q.lower())
         cached = self._cache.get(cache_key)
         if cached is not None:
@@ -551,6 +571,8 @@ class SearchIntentRouter:
 
         for provider in providers:
             cfg = self._resolve_provider_config(provider, env, timeout_sec)
+            if pinned_model:
+                cfg = {**cfg, "model": pinned_model, "models": [pinned_model]}
             if not cfg["configured"]:
                 skipped_unconfigured.append(provider)
                 continue
