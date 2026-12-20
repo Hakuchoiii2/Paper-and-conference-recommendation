@@ -70,6 +70,7 @@ export function SystemDrawer() {
 
   useEffect(() => {
     if (!drawerOpen) return;
+    refreshRuntime();
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setDrawerOpen(false);
@@ -77,7 +78,7 @@ export function SystemDrawer() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [drawerOpen, setDrawerOpen]);
+  }, [drawerOpen, setDrawerOpen, refreshRuntime]);
 
   if (!drawerOpen) return null;
 

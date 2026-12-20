@@ -283,13 +283,12 @@ export function ExplorePaperDetailPage() {
                   </span>
                   <select
                     value={exploreEmbedding}
-                    onChange={(e) => setExploreEmbedding(e.target.value as 'bert-base' | 'specter2' | 'sbert-mpnet' | 'tfidf')}
+                    onChange={(e) => setExploreEmbedding(e.target.value as 'sbert-mpnet' | 'specter2' | 'tfidf')}
                     className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none"
                   >
-                    <option value="tfidf">TF-IDF Cosine (Mặc định)</option>
-                    <option value="sbert-mpnet">Sentence-BERT all-mpnet-base-v2 (768d - Chuẩn Exp B)</option>
+                    <option value="sbert-mpnet">Sentence-BERT all-mpnet-base-v2 (768d - Mặc định)</option>
                     <option value="specter2">SPECTER2 (768d - Khoa học)</option>
-                    <option value="bert-base">BERT-base-uncased (768d)</option>
+                    <option value="tfidf">TF-IDF Cosine</option>
                   </select>
                 </div>
 
@@ -336,8 +335,8 @@ export function ExplorePaperDetailPage() {
                     <option value="fulltext_softmax">Full-text Temp-Softmax (Mặc định)</option>
                     <option value="fulltext_prior_norm">Full-text Prior-Norm (Cứu nhóm Tail)</option>
                     <option value="paper_first_equal">Paper-First Equal-weight (0.20×5)</option>
-                    <option value="paper_first_knn">Paper-First Sum-kNN (Locked Exp B, k=25)</option>
-                    <option value="facet_first_top_m">Facet-First Top-m (Locked Exp B)</option>
+                    <option value="paper_first_knn">Paper-First Sum-kNN (Có trọng số, k=25)</option>
+                    <option value="facet_first_top_m">Facet-First Top-m (Có trọng số)</option>
                     <option value="facet_first_venue_aligned">Facet-First Top-m (Venue-Aligned 0.2×5)</option>
                     <option value="adaptive_fusion">Adaptive Fusion (β=0.3) [Tham chiếu]</option>
                   </select>

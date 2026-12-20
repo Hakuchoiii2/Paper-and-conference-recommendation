@@ -59,7 +59,6 @@ BF4_BETA_DENSE: float = 0.8
 BF4_BETA_TFIDF: float = 0.7
 BO4_CONFIG_BY_EMB: Dict[str, Tuple[float, Dict[FacetKey, float]]] = {
     "sbert-mpnet": (0.9, {"problem": 0.20, "task": 0.20, "method": 0.20, "dataset": 0.40, "contribution": 0.00}),
-    "bert-base": (0.9, {"problem": 0.20, "task": 0.20, "method": 0.20, "dataset": 0.40, "contribution": 0.00}),
     "specter2": (0.8, {"problem": 0.00, "task": 0.40, "method": 0.00, "dataset": 0.30, "contribution": 0.30}),
     "tfidf": (0.7, {"problem": 0.70, "task": 0.30, "method": 0.00, "dataset": 0.00, "contribution": 0.00}),
 }
@@ -146,14 +145,14 @@ def normalize_target_facet(raw: Optional[str]) -> str:
 
 
 def normalize_embedding_model(raw: Optional[str]) -> str:
-    low = (raw or "tfidf").strip().lower()
-    if "sbert" in low or "mpnet" in low:
-        return "sbert-mpnet"
+    low = (raw or "sbert-mpnet").strip().lower()
+    if "tfidf" in low or "tf-idf" in low:
+        return "tfidf"
     if "specter" in low:
         return "specter2"
-    if "bert" in low or "dense" in low:
-        return "bert-base"
-    return "tfidf"
+    if "sbert" in low or "mpnet" in low or "bert" in low or "dense" in low:
+        return "sbert-mpnet"
+    return "sbert-mpnet"
 
 
 def load_dotenv_file(env_path: Path) -> Dict[str, str]:
@@ -287,13 +286,13 @@ class DemoBackendService:
 
         self.runtime = RuntimeStatus(
             connected=True,
-            loaded_model_key=default_model_key,
+            loaded_model_key=None if self.model_runner.enable_real_llm else default_model_key,
             intended_model_key=default_model_key,
             worker_busy=False,
             current_task=None,
             ranking_ready=True,
             device_summary=(
-                f"GPU {self.model_runner.device.upper()} (Real 4-bit LoRA LLM + BERT-base-uncased)"
+                f"GPU {self.model_runner.device.upper()} (Real 4-bit LoRA LLM + Sentence-BERT all-mpnet-base-v2)"
                 if self.model_runner.enable_real_llm
                 else "CPU Adapter (Heuristic Live + Real Precomputed 5 LLMs)"
             ),
@@ -338,7 +337,7 @@ class DemoBackendService:
         self.corpus_tfidf: Dict[str, List[Dict[str, float]]] = {}
         self.conf_train_tfidf: Dict[str, List[Dict[str, float]]] = {}
 
-        # Dense precomputed vectors by encoder key ("bert-base", "specter2") — 6 fields + masks, 768d
+        # Dense precomputed vectors by encoder key ("sbert-mpnet", "specter2") — 6 fields + masks, 768d
         self.dense_corpus: Dict[str, Dict[str, np.ndarray]] = {}
         self.dense_corpus_mask: Dict[str, Dict[str, np.ndarray]] = {}
         self.dense_conf_train: Dict[str, Dict[str, np.ndarray]] = {}
@@ -346,7 +345,7 @@ class DemoBackendService:
         self.dense_conf_centroids: Dict[str, Dict[str, np.ndarray]] = {}
         self._dense_models: Dict[str, object] = {}
 
-        # Backward-compatible aliases pointing to bert-base matrices (used by explore_engine)
+        # Backward-compatible aliases pointing to sbert-mpnet matrices (used by explore_engine)
         self.corpus_dense: Dict[str, np.ndarray] = {}
         self.corpus_dense_mask: Dict[str, np.ndarray] = {}
         self.conf_train_dense: Dict[str, np.ndarray] = {}
@@ -360,23 +359,21 @@ class DemoBackendService:
         val = os.environ.get(key) or self.env.get(key) or default
         return resolve_path(self.demo_dir, val)
 
-    def _get_dense_model(self, emb_key: str = "bert-base"):
+    def _get_dense_model(self, emb_key: str = "sbert-mpnet"):
         emb_key = normalize_embedding_model(emb_key)
         if emb_key == "tfidf":
-            emb_key = "bert-base"
+            emb_key = "sbert-mpnet"
         if emb_key not in self._dense_models:
             import torch
             from sentence_transformers import SentenceTransformer, models as st_models
 
-            if emb_key == "sbert-mpnet":
-                model_path = self._cfg_path("SBERT_MODEL_PATH", "../_local/models/all-mpnet-base-v2")
-                hf_fallback = "sentence-transformers/all-mpnet-base-v2"
-            elif emb_key == "specter2":
+            if emb_key == "specter2":
                 model_path = self._cfg_path("SPECTER2_MODEL_PATH", "../_local/models/specter2_base")
                 hf_fallback = "allenai/specter2_base"
             else:
-                model_path = self._cfg_path("BERT_MODEL_PATH", "../_local/models/bert-base-uncased")
-                hf_fallback = "google-bert/bert-base-uncased"
+                emb_key = "sbert-mpnet"
+                model_path = self._cfg_path("SBERT_MODEL_PATH", "../_local/models/all-mpnet-base-v2")
+                hf_fallback = "sentence-transformers/all-mpnet-base-v2"
 
             # Nhường toàn bộ VRAM cho LLM 4-bit trên GPU <= 6GB để tránh tràn sang Shared RAM
             device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -407,7 +404,7 @@ class DemoBackendService:
                 loaded = SentenceTransformer(modules=[encoder, pool], device=device)
 
             self._dense_models[emb_key] = loaded
-            if emb_key == "bert-base":
+            if emb_key == "sbert-mpnet":
                 self._dense_model = loaded
         return self._dense_models[emb_key]
 
@@ -516,11 +513,10 @@ class DemoBackendService:
                 precomputed_analyses={mk: f"ana_pre_{ex_id}_{mk}" for mk in avail_models},
             )
 
-        # 5. Load precomputed 6-field dense matrices for BERT-base, SPECTER2, and Sentence-BERT (all-mpnet-base-v2)
+        # 5. Load precomputed 6-field dense matrices for Sentence-BERT (all-mpnet-base-v2) and SPECTER2
         for emb_key, file_tag in (
-            ("bert-base", "bert_base"),
-            ("specter2", "specter2"),
             ("sbert-mpnet", "sbert_mpnet"),
+            ("specter2", "specter2"),
         ):
             corpus_dense_path = artifacts_dir / f"corpus_{file_tag}_6fields.npz"
             train_dense_path = artifacts_dir / f"conf_train_{file_tag}_6fields.npz"
@@ -548,12 +544,12 @@ class DemoBackendService:
                 for field in FIELDS:
                     self.dense_conf_centroids[emb_key][field] = npz[field].astype(np.float32)
 
-        # Keep backward-compatible aliases pointing to bert-base
-        self.corpus_dense = self.dense_corpus.get("bert-base", {})
-        self.corpus_dense_mask = self.dense_corpus_mask.get("bert-base", {})
-        self.conf_train_dense = self.dense_conf_train.get("bert-base", {})
-        self.conf_train_dense_mask = self.dense_conf_train_mask.get("bert-base", {})
-        self.conf_centroids_dense = self.dense_conf_centroids.get("bert-base", {})
+        # Keep backward-compatible aliases pointing to sbert-mpnet (default dense encoder)
+        self.corpus_dense = self.dense_corpus.get("sbert-mpnet", {})
+        self.corpus_dense_mask = self.dense_corpus_mask.get("sbert-mpnet", {})
+        self.conf_train_dense = self.dense_conf_train.get("sbert-mpnet", {})
+        self.conf_train_dense_mask = self.dense_conf_train_mask.get("sbert-mpnet", {})
+        self.conf_centroids_dense = self.dense_conf_centroids.get("sbert-mpnet", {})
 
         # 6. Build shared IDF + sparse TF-IDF vectors for all 6 fields (fast in-memory)
         self._build_tfidf_indices()
@@ -739,7 +735,7 @@ class DemoBackendService:
 
         emb_key = normalize_embedding_model(embedding_model)
         use_dense = (
-            emb_key in ("bert-base", "specter2", "sbert-mpnet")
+            emb_key in ("sbert-mpnet", "specter2")
             and bool(self.dense_corpus.get(emb_key))
             and bool(self.dense_conf_train.get(emb_key))
         )
@@ -778,7 +774,7 @@ class DemoBackendService:
         has_any_facet: bool,
         paper_method: str,
         conf_method: str,
-        emb_key: str = "bert-base",
+        emb_key: str = "sbert-mpnet",
         target_facet: str = "overall",
     ) -> None:
         dense_model = self._get_dense_model(emb_key)
@@ -786,8 +782,8 @@ class DemoBackendService:
         corpus_mask = self.dense_corpus_mask[emb_key]
         train_mat = self.dense_conf_train[emb_key]
         train_mask = self.dense_conf_train_mask[emb_key]
-        emb_slug = "sbert_mpnet" if emb_key == "sbert-mpnet" else ("specter2" if emb_key == "specter2" else "bert")
-        emb_scorer_tag = "sbert_mpnet" if emb_key == "sbert-mpnet" else ("specter2" if emb_key == "specter2" else "bert_base")
+        emb_slug = "specter2" if emb_key == "specter2" else "sbert_mpnet"
+        emb_scorer_tag = "specter2" if emb_key == "specter2" else "sbert_mpnet"
 
         q_vecs: Dict[str, Optional[np.ndarray]] = {}
         non_empty_fields = [f for f in FIELDS if q_texts.get(f)]

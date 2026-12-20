@@ -134,25 +134,40 @@ export function ExplorePage() {
   const [page, setPage] = useState(1);
   const [feed, setFeed] = useState<ExploreRecommendationsResponse | null>(null);
   const [loadingFeed, setLoadingFeed] = useState(false);
+  const [feedError, setFeedError] = useState<string | null>(null);
   const feedSectionRef = useRef<HTMLElement>(null);
 
   const fetchFeedPage = async (
     targetPage: number,
-    emb: 'bert-base' | 'specter2' | 'sbert-mpnet' | 'tfidf' = exploreEmbedding,
+    emb: 'sbert-mpnet' | 'specter2' | 'tfidf' = exploreEmbedding,
     m: 'weighted_facets' | 'equal_facets' | 'whole_text' | 'bo4_hybrid' = explorePaperMethod,
-    shouldNotifyProfile = false
+    shouldNotifyProfile = false,
+    retryCount = 0
   ) => {
     setLoadingFeed(true);
+    setFeedError(null);
     try {
       const offset = (targetPage - 1) * PAGE_SIZE;
       const res = await api.exploreGetRecommendations(userId, emb, m, PAGE_SIZE, offset);
       setFeed(res);
+      setFeedError(null);
       if (shouldNotifyProfile) {
         notifyProfileUpdated(res.profile_size);
       }
-    } catch {
-      // ignore
-    } finally {
+      setLoadingFeed(false);
+    } catch (err) {
+      if (retryCount < 2) {
+        // Auto-retry if backend was briefly restarting/reloading
+        setTimeout(() => {
+          fetchFeedPage(targetPage, emb, m, shouldNotifyProfile, retryCount + 1);
+        }, 1200);
+        return;
+      }
+      setFeedError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể tải danh sách bài báo từ backend.'
+      );
       setLoadingFeed(false);
     }
   };
@@ -210,7 +225,8 @@ export function ExplorePage() {
     return () => document.removeEventListener('mousedown', onClickOutside);
   }, []);
 
-  // Debounced live search (Shopee-style autocomplete — NO LLM call while typing to avoid rate limits)
+  // Debounced live search (Shopee-style autocomplete — Local KB only while typing to save OpenAlex/arXiv quota;
+  // external search runs only when user presses Enter / clicks "Tìm kiếm" / picks a quick topic)
   useEffect(() => {
     const trimmed = query.trim();
     if (trimmed.length < 2) {
@@ -222,12 +238,7 @@ export function ExplorePage() {
     const timer = setTimeout(async () => {
       setSearching(true);
       try {
-        const res = await api.exploreSearch(
-          trimmed,
-          10,
-          searchScope !== 'local',
-          searchScope
-        );
+        const res = await api.exploreSearch(trimmed, 10, false, 'local');
         setSearchRes(res);
         setDropdownOpen(true);
       } catch {
@@ -237,7 +248,7 @@ export function ExplorePage() {
       }
     }, 350);
     return () => clearTimeout(timer);
-  }, [api, query, searchScope]);
+  }, [api, query]);
 
   const runSearchNow = async (qOverride?: string, scopeOverride?: SearchScope) => {
     const target = (qOverride ?? query).trim();
@@ -447,6 +458,10 @@ export function ExplorePage() {
                                   <span className="ml-1 text-[10px] text-indigo-600">
                                     ({searchIntent.provider})
                                   </span>
+                                ) : searchIntent.provider === 'manual' ? (
+                                  <span className="ml-1 text-[10px] text-slate-500">
+                                    (thủ công)
+                                  </span>
                                 ) : null}
                               </span>
                             </>
@@ -508,7 +523,7 @@ export function ExplorePage() {
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setSearchIntent((prev) => ({
+                                setSearchIntent({
                                   query: searchRes.query,
                                   target_facet: tf,
                                   confidence: 1,
@@ -516,13 +531,13 @@ export function ExplorePage() {
                                     tf === 'overall'
                                       ? 'Người dùng chọn chế độ Tổng thể.'
                                       : `Người dùng chọn ưu tiên khía cạnh ${FACET_META[tf].labelVi}.`,
-                                  provider: prev?.provider || 'manual',
-                                  model: prev?.model || '',
-                                  source: prev?.source || 'fallback',
+                                  provider: 'manual',
+                                  model: '',
+                                  source: 'fallback',
                                   rate_limited: false,
                                   warning: null,
-                                  latency_ms: prev?.latency_ms || 0,
-                                }));
+                                  latency_ms: 0,
+                                });
                               }}
                               className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition ${
                                 active
@@ -637,6 +652,8 @@ export function ExplorePage() {
                     ? ` dựa trên ${feed.profile_size} bài bạn đã đọc • ${feed.latency_ms} ms.`
                     : ' — Hãy tìm kiếm hoặc bấm vào 1 bài bên dưới để kích hoạt hồ sơ 5-facet.'}
                 </>
+              ) : feedError ? (
+                <span className="text-red-600">{feedError}</span>
               ) : (
                 'Đang tải danh sách bài báo...'
               )}
@@ -651,13 +668,12 @@ export function ExplorePage() {
               </span>
               <select
                 value={exploreEmbedding}
-                onChange={(e) => setExploreEmbedding(e.target.value as 'bert-base' | 'specter2' | 'sbert-mpnet' | 'tfidf')}
+                onChange={(e) => setExploreEmbedding(e.target.value as 'sbert-mpnet' | 'specter2' | 'tfidf')}
                 className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 shadow-2xs focus:border-blue-500 focus:outline-none"
               >
-                <option value="tfidf">TF-IDF Cosine (Mặc định)</option>
-                <option value="sbert-mpnet">Sentence-BERT all-mpnet-base-v2 (768d - Chuẩn Exp B)</option>
+                <option value="sbert-mpnet">Sentence-BERT all-mpnet-base-v2 (768d - Mặc định)</option>
                 <option value="specter2">SPECTER2 (768d - Khoa học)</option>
-                <option value="bert-base">BERT-base-uncased (768d)</option>
+                <option value="tfidf">TF-IDF Cosine</option>
               </select>
             </div>
 
@@ -691,6 +707,18 @@ export function ExplorePage() {
                 className="h-44 animate-pulse rounded-xl border border-slate-200 bg-white p-4"
               />
             ))}
+          </div>
+        ) : feedError && !feed ? (
+          <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-red-200 bg-red-50/70 p-8 text-center">
+            <AlertCircle className="h-6 w-6 text-red-500" />
+            <p className="text-sm font-medium text-red-800">{feedError}</p>
+            <button
+              type="button"
+              onClick={() => fetchFeedPage(page, exploreEmbedding, explorePaperMethod, false)}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 transition"
+            >
+              Thử tải lại
+            </button>
           </div>
         ) : (
           <>

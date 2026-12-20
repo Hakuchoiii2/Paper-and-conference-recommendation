@@ -48,8 +48,8 @@ from service import DemoBackendService
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    # Pre-warm BERT-base-uncased in background at startup so first ranking takes ~0.4s instead of ~80s
-    asyncio.create_task(asyncio.to_thread(service._get_dense_model))
+    # Pre-warm Sentence-BERT (all-mpnet-base-v2) in background at startup for instant dense ranking
+    asyncio.create_task(asyncio.to_thread(service._get_dense_model, "sbert-mpnet"))
     yield
 
 
@@ -295,7 +295,7 @@ def explore_delete_profile(
 @api_v1.get("/explore/recommendations", response_model=ExploreRecommendationsResponse)
 def explore_get_recommendations(
     user_id: str = Query("default_user"),
-    embedding: str = Query("bert-base"),
+    embedding: str = Query("sbert-mpnet"),
     method: str = Query("weighted_facets"),
     top_k: int = Query(18, ge=1, le=60),
     offset: int = Query(0, ge=0),

@@ -13,7 +13,7 @@ import type {
   RuntimeStatus,
 } from '../types/api';
 
-export type ExploreEmbeddingModel = 'bert-base' | 'specter2' | 'sbert-mpnet' | 'tfidf';
+export type ExploreEmbeddingModel = 'sbert-mpnet' | 'specter2' | 'tfidf';
 
 interface SystemContextValue {
   baseUrl: string;
@@ -49,9 +49,9 @@ export function SystemProvider({ children }: { children: React.ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [exploreEmbedding, setExploreEmbeddingState] = useState<ExploreEmbeddingModel>(() => {
     const saved = localStorage.getItem('facetrec_explore_embedding');
-    return saved === 'tfidf' || saved === 'bert-base' || saved === 'specter2' || saved === 'sbert-mpnet'
+    return saved === 'sbert-mpnet' || saved === 'specter2' || saved === 'tfidf'
       ? saved
-      : 'tfidf';
+      : 'sbert-mpnet';
   });
   const [explorePaperMethod, setExplorePaperMethodState] = useState<PaperRankingMethod>(() => {
     const saved = localStorage.getItem('facetrec_explore_paper_method');

@@ -206,7 +206,7 @@ def encode_6fields_bert(
 def main() -> None:
     import argparse
 
-    parser = argparse.ArgumentParser(description="Build DS300 demo artifacts and dense embeddings (BERT + SPECTER2).")
+    parser = argparse.ArgumentParser(description="Build DS300 demo artifacts and dense embeddings (Sentence-BERT + SPECTER2).")
     parser.add_argument(
         "--embeddings-only",
         action="store_true",
@@ -214,7 +214,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--encoder",
-        choices=["all", "bert", "specter2", "sbert"],
+        choices=["all", "specter2", "sbert"],
         default="all",
         help="Which dense encoder(s) to build embeddings for (default: all).",
     )
@@ -238,7 +238,6 @@ def main() -> None:
         return candidates[0]
 
     artifacts_dir = resolve_path(demo_dir, os.environ.get("DEMO_ARTIFACTS_DIR") or env.get("DEMO_ARTIFACTS_DIR") or "../_local/demo_artifacts")
-    bert_model_path = cfg("BERT_MODEL_PATH", "../_local/models/bert-base-uncased")
     specter2_model_path = cfg("SPECTER2_MODEL_PATH", "../_local/models/specter2_base")
     sbert_model_path = cfg("SBERT_MODEL_PATH", "../_local/models/all-mpnet-base-v2")
     # Force HuggingFace / SentenceTransformers cache onto short Drive E path (avoids Drive C & Windows MAX_PATH)
@@ -312,7 +311,6 @@ def main() -> None:
         )
         _build_dense_embeddings_and_manifest(
             artifacts_dir=artifacts_dir,
-            bert_model_path=bert_model_path,
             specter2_model_path=specter2_model_path,
             sbert_model_path=sbert_model_path,
             encoder_choice=args.encoder,
@@ -538,7 +536,6 @@ def main() -> None:
 
     _build_dense_embeddings_and_manifest(
         artifacts_dir=artifacts_dir,
-        bert_model_path=bert_model_path,
         specter2_model_path=specter2_model_path,
         sbert_model_path=sbert_model_path,
         encoder_choice=args.encoder,
@@ -577,7 +574,6 @@ def _load_or_download_st_model(model_path: Path, hf_name: str, device: str):
 
 def _build_dense_embeddings_and_manifest(
     artifacts_dir: Path,
-    bert_model_path: Path,
     specter2_model_path: Path,
     sbert_model_path: Path,
     encoder_choice: str,
@@ -597,12 +593,10 @@ def _build_dense_embeddings_and_manifest(
         cid_to_indices[r["conference_id"]].append(i)
 
     specs = []
-    if encoder_choice in ("all", "bert"):
-        specs.append(("bert_base", bert_model_path, "google-bert/bert-base-uncased"))
-    if encoder_choice in ("all", "specter2"):
-        specs.append(("specter2", specter2_model_path, "allenai/specter2_base"))
     if encoder_choice in ("all", "sbert"):
         specs.append(("sbert_mpnet", sbert_model_path, "sentence-transformers/all-mpnet-base-v2"))
+    if encoder_choice in ("all", "specter2"):
+        specs.append(("specter2", specter2_model_path, "allenai/specter2_base"))
 
     dim = 768
     for tag, m_path, hf_name in specs:
@@ -639,12 +633,10 @@ def _build_dense_embeddings_and_manifest(
             torch.cuda.empty_cache()
 
     available_encoders = []
-    if (artifacts_dir / "corpus_bert_base_6fields.npz").exists():
-        available_encoders.append("google-bert/bert-base-uncased")
-    if (artifacts_dir / "corpus_specter2_6fields.npz").exists():
-        available_encoders.append("allenai/specter2_base")
     if (artifacts_dir / "corpus_sbert_mpnet_6fields.npz").exists():
         available_encoders.append("sentence-transformers/all-mpnet-base-v2")
+    if (artifacts_dir / "corpus_specter2_6fields.npz").exists():
+        available_encoders.append("allenai/specter2_base")
 
     # [6/6] Write manifest.json
     manifest = {
@@ -658,7 +650,7 @@ def _build_dense_embeddings_and_manifest(
             "examples_with_all_5_llms": sum(1 for e in examples_out if len(e["available_models"]) == 5),
         },
         "zero_leakage_verified": True,
-        "embedding_model": "google-bert/bert-base-uncased",
+        "embedding_model": "sentence-transformers/all-mpnet-base-v2",
         "embedding_models": available_encoders,
         "embedding_dim": dim,
         "embedding_pooling": "mean",

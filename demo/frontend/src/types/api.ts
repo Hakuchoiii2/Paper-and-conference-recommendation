@@ -126,7 +126,7 @@ export interface AnalysisDetail {
   timings: AnalysisTimings;
 }
 
-export type EmbeddingModel = 'tfidf' | 'bert-base' | 'specter2' | 'sbert-mpnet';
+export type EmbeddingModel = 'sbert-mpnet' | 'specter2' | 'tfidf';
 export type PaperRankingMethod = 'whole_text' | 'equal_facets' | 'weighted_facets' | 'bo4_hybrid';
 export type ConferenceRankingMethod =
   | 'fulltext_softmax'

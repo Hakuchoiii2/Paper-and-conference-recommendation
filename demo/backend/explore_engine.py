@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import math
+import os
 import re
 import sqlite3
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -84,8 +88,8 @@ def _unpack_vectors(blob: Optional[bytes], dim: int = 768) -> Dict[str, np.ndarr
 class ExploreEngine:
     """Shopee-style Hybrid Paper Search + 5-Facet Mean-Vector User Profile Engine.
 
-    Syncs 100% with data/exp_b/ranking:
-    - Encoders: google-bert/bert-base-uncased (768d, mean pooling, L2-normalized) + TF-IDF baseline
+    Syncs 100% with data/exp_b/multifacet_v1:
+    - Encoders: Sentence-BERT all-mpnet-base-v2 (768d, default), SPECTER2 (768d), and TF-IDF baseline
     - PRESENT-facet masking for both mean user profile and normalized cosine aggregation
     - Persistent SQLite storage for cached external papers and per-user reading profiles
     """
@@ -98,18 +102,47 @@ class ExploreEngine:
         if self.service.corpus_dense.get("whole_text") is not None:
             self.dim = int(self.service.corpus_dense["whole_text"].shape[1])
 
-        # Precompute lowercase title index for instant local search
+        # Precompute lowercase title index and O(1) KB lookup tables
         self._pid_to_idx: Dict[str, int] = {
             pid: i for i, pid in enumerate(self.service.corpus_pids)
         }
+        self._title_to_pid: Dict[str, str] = {}
         self._local_search_index: List[Tuple[str, str, set[str], Optional[int]]] = []
         for pid in self.service.corpus_pids:
             p = self.service.papers[pid]
             t_low = p.title.strip().lower()
+            if t_low and t_low not in self._title_to_pid:
+                self._title_to_pid[t_low] = pid
             toks = set(_tokenize_simple(f"{p.title} {p.venue or ''}"))
             self._local_search_index.append((pid, t_low, toks, p.year))
 
+        # In-memory cache for encoded non-KB profile papers: (emb_key, cache_key) -> (vecs, masks)
+        self._ext_vec_cache: Dict[
+            Tuple[str, str], Tuple[Dict[str, np.ndarray], Dict[str, bool]]
+        ] = {}
+        # In-memory TTL cache for external search (OpenAlex / arXiv): q_low -> (ts, items, warning)
+        self._ext_search_cache: Dict[
+            str, Tuple[float, List[ExplorePaperItem], Optional[str]]
+        ] = {}
+
         self._init_db()
+
+    def _resolve_kb_pid(self, paper_id: Optional[str], title: Optional[str] = None) -> Optional[str]:
+        """Resolve a profile/analysis paper_id or title to a canonical Local KB paper_id (PXXXXXX)."""
+        pid = (paper_id or "").strip()
+        if pid in self._pid_to_idx:
+            return pid
+        if pid.upper() in self._pid_to_idx:
+            return pid.upper()
+        m = re.match(r"^ana_(?:kb|pre_ex)_(p\d+)(?:_|$)", pid, flags=re.IGNORECASE)
+        if m:
+            cand = m.group(1).upper()
+            if cand in self._pid_to_idx:
+                return cand
+        t_low = (title or "").strip().lower()
+        if t_low and t_low in self._title_to_pid:
+            return self._title_to_pid[t_low]
+        return None
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=15.0)
@@ -167,6 +200,94 @@ class ExploreEngine:
             }
             if "analysis_id" not in cols:
                 conn.execute("ALTER TABLE profile_interactions ADD COLUMN analysis_id TEXT")
+            # Persistent per-encoder vector store for external (non-KB) papers.
+            # Flag is_external=1 marks papers outside the 4,210 standardized KB corpus:
+            # they are used only to build user profiles and NEVER recommended as candidates.
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS external_paper_vectors (
+                    paper_id TEXT NOT NULL,
+                    emb_key TEXT NOT NULL,
+                    is_external INTEGER NOT NULL DEFAULT 1,
+                    content_hash TEXT NOT NULL,
+                    vecs_blob BLOB NOT NULL,
+                    masks_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (paper_id, emb_key)
+                )
+                """
+            )
+            conn.commit()
+
+    @staticmethod
+    def _external_content_hash(
+        title: str, abstract: str, facets_map: Dict[str, Any]
+    ) -> str:
+        payload = json.dumps(
+            {
+                "t": (title or "").strip(),
+                "a": (abstract or "").strip(),
+                "f": {
+                    f: [str(x).strip() for x in (facets_map.get(f) or []) if str(x).strip()]
+                    for f in FACETS
+                },
+            },
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+
+    def _load_external_vectors_db(
+        self, emb_key: str, paper_ids: List[str]
+    ) -> Dict[str, Tuple[str, Dict[str, np.ndarray], Dict[str, bool]]]:
+        if not paper_ids:
+            return {}
+        placeholders = ",".join("?" for _ in paper_ids)
+        with self._connect() as conn:
+            db_rows = conn.execute(
+                f"""
+                SELECT paper_id, content_hash, vecs_blob, masks_json
+                FROM external_paper_vectors
+                WHERE emb_key = ? AND is_external = 1 AND paper_id IN ({placeholders})
+                """,
+                [emb_key, *paper_ids],
+            ).fetchall()
+        out: Dict[str, Tuple[str, Dict[str, np.ndarray], Dict[str, bool]]] = {}
+        for r in db_rows:
+            vecs = _unpack_vectors(r["vecs_blob"], self.dim)
+            masks = json.loads(r["masks_json"] or "{}")
+            for f in FIELDS:
+                masks.setdefault(f, False)
+            out[r["paper_id"]] = (r["content_hash"], vecs, masks)
+        return out
+
+    def _save_external_vectors_db(
+        self,
+        emb_key: str,
+        entries: List[Tuple[str, str, Dict[str, np.ndarray], Dict[str, bool]]],
+    ) -> None:
+        if not entries:
+            return
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO external_paper_vectors (
+                    paper_id, emb_key, is_external, content_hash, vecs_blob, masks_json, updated_at
+                ) VALUES (?, ?, 1, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        pid,
+                        emb_key,
+                        c_hash,
+                        _pack_vectors(vecs, self.dim),
+                        json.dumps(masks),
+                        now_iso,
+                    )
+                    for pid, c_hash, vecs, masks in entries
+                ],
+            )
             conn.commit()
 
     # ------------------------------------------------------------------
@@ -251,30 +372,145 @@ class ExploreEngine:
         scored.sort(key=lambda x: (-x[0], -(x[1].year or 0), x[1].paper_id))
         return [item for _, item in scored[:limit]]
 
-    def _search_openalex_sync(self, query: str, limit: int) -> Tuple[List[ExplorePaperItem], Optional[str]]:
-        if not query.strip():
+    def _get_openalex_api_key(self) -> str:
+        key = (os.environ.get("OPENALEX_API_KEY") or self.service.env.get("OPENALEX_API_KEY") or "").strip()
+        if not key:
+            # Hot-read demo/.env in case user pasted the key after uvicorn started
+            from service import load_dotenv_file
+
+            fresh_env = load_dotenv_file(self.service.demo_dir / ".env")
+            key = (fresh_env.get("OPENALEX_API_KEY") or "").strip()
+            if key:
+                self.service.env["OPENALEX_API_KEY"] = key
+        return key
+
+    def _search_arxiv_sync(self, query: str, limit: int) -> Tuple[List[ExplorePaperItem], Optional[str]]:
+        cleaned = re.sub(r"[/\\]+", " ", query.strip())
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        if not cleaned:
             return [], None
         params = urllib.parse.urlencode(
             {
-                "search": query.strip(),
-                "filter": "has_abstract:true,primary_topic.field.id:fields/17",
-                "per-page": str(min(max(limit, 5), 20)),
-                "select": "id,title,abstract_inverted_index,publication_year,authorships,primary_location,cited_by_count,doi",
+                "search_query": f"all:{cleaned}",
+                "start": "0",
+                "max_results": str(min(max(limit, 5), 15)),
+                "sortBy": "relevance",
+                "sortOrder": "descending",
             }
         )
-        url = f"https://api.openalex.org/works?{params}"
+        url = f"https://export.arxiv.org/api/query?{params}"
         req = urllib.request.Request(
             url,
             headers={
                 "User-Agent": "DS300-FacetRec-Demo/1.0 (academic research demo)",
-                "Accept": "application/json",
+                "Accept": "application/atom+xml",
             },
         )
         try:
+            with urllib.request.urlopen(req, timeout=4.0) as resp:
+                xml_bytes = resp.read()
+        except Exception as exc:
+            return [], f"arXiv API tạm thời không phản hồi ({exc.__class__.__name__})"
+
+        ns = {"atom": "http://www.w3.org/2005/Atom"}
+        try:
+            root = ET.fromstring(xml_bytes)
+        except Exception:
+            return [], "Không thể phân tích dữ liệu trả về từ arXiv API"
+
+        items: List[ExplorePaperItem] = []
+        for entry in root.findall("atom:entry", ns):
+            raw_id = (entry.findtext("atom:id", default="", namespaces=ns) or "").strip()
+            title = re.sub(
+                r"\s+",
+                " ",
+                (entry.findtext("atom:title", default="", namespaces=ns) or ""),
+            ).strip()
+            abstract = re.sub(
+                r"\s+",
+                " ",
+                (entry.findtext("atom:summary", default="", namespaces=ns) or ""),
+            ).strip()
+            if not title or not abstract or not raw_id:
+                continue
+            arxiv_slug = raw_id.rsplit("/", 1)[-1]
+            paper_id = f"ARXIV_{arxiv_slug}"
+            authors = [
+                (a.findtext("atom:name", default="", namespaces=ns) or "").strip()
+                for a in entry.findall("atom:author", ns)[:5]
+            ]
+            authors = [a for a in authors if a]
+            published = (entry.findtext("atom:published", default="", namespaces=ns) or "").strip()
+            year: Optional[int] = None
+            if len(published) >= 4 and published[:4].isdigit():
+                year = int(published[:4])
+            items.append(
+                ExplorePaperItem(
+                    paper_id=paper_id,
+                    title=title,
+                    abstract=abstract,
+                    abstract_snippet=abstract[:240] + ("..." if len(abstract) > 240 else ""),
+                    authors=authors,
+                    year=year,
+                    venue="arXiv",
+                    url=raw_id,
+                    cited_by_count=None,
+                    source="openalex",
+                    has_facets=False,
+                )
+            )
+        return items[:limit], None
+
+    def _search_openalex_sync(self, query: str, limit: int) -> Tuple[List[ExplorePaperItem], Optional[str]]:
+        q_clean = query.strip()
+        if not q_clean:
+            return [], None
+
+        cache_key = f"{q_clean.lower()}|{limit}"
+        cached = self._ext_search_cache.get(cache_key)
+        if cached is not None and (time.time() - cached[0]) < 600.0:
+            return cached[1], cached[2]
+
+        api_key = self._get_openalex_api_key()
+        query_params: Dict[str, str] = {
+            "search": q_clean,
+            "filter": "has_abstract:true,primary_topic.field.id:fields/17",
+            "per-page": str(min(max(limit, 5), 20)),
+            "select": "id,title,abstract_inverted_index,publication_year,authorships,primary_location,cited_by_count,doi",
+        }
+        headers = {
+            "User-Agent": "DS300-FacetRec-Demo/1.0 (academic research demo)",
+            "Accept": "application/json",
+        }
+        if api_key:
+            query_params["api_key"] = api_key
+            headers["Authorization"] = f"Bearer {api_key}"
+
+        url = f"https://api.openalex.org/works?{urllib.parse.urlencode(query_params)}"
+        req = urllib.request.Request(url, headers=headers)
+        oa_err_msg: Optional[str] = None
+        data: Dict[str, Any] = {}
+        try:
             with urllib.request.urlopen(req, timeout=4.5) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429:
+                oa_err_msg = "OpenAlex hết hạn mức miễn phí (HTTP 429)"
+            else:
+                oa_err_msg = f"OpenAlex tạm thời không phản hồi (HTTP {exc.code})"
         except Exception as exc:
-            return [], f"OpenAlex tạm thời không phản hồi ({exc.__class__.__name__})"
+            oa_err_msg = f"OpenAlex tạm thời không phản hồi ({exc.__class__.__name__})"
+
+        if oa_err_msg is not None:
+            arxiv_items, arxiv_err = self._search_arxiv_sync(q_clean, limit)
+            if arxiv_items:
+                warn = f"{oa_err_msg} — tự động chuyển sang tìm bài mới qua arXiv API."
+                self._ext_search_cache[cache_key] = (time.time(), arxiv_items, warn)
+                return arxiv_items, warn
+            final_warn = f"{oa_err_msg}. Thêm OPENALEX_API_KEY vào demo/.env để tăng hạn mức."
+            if arxiv_err:
+                final_warn = f"{oa_err_msg}; {arxiv_err}"
+            return [], final_warn
 
         items: List[ExplorePaperItem] = []
         for w in data.get("results", []):
@@ -314,7 +550,9 @@ class ExploreEngine:
                     has_facets=False,
                 )
             )
-        return items[:limit], None
+        res_items = items[:limit]
+        self._ext_search_cache[cache_key] = (time.time(), res_items, None)
+        return res_items, None
 
     async def search(
         self,
@@ -827,16 +1065,10 @@ class ExploreEngine:
             for f in FACETS
         }
 
-        # Reuse precomputed BERT vectors if paper_id matches Local KB; otherwise encode
+        # Reuse precomputed dense vectors if paper_id/title matches Local KB; otherwise encode
         vecs: Dict[str, np.ndarray] = {}
         masks: Dict[str, bool] = {}
-        matched_kb_pid = pid if pid in self._pid_to_idx else None
-        if not matched_kb_pid:
-            t_low = title.lower()
-            for kb_pid, p_obj in self.service.papers.items():
-                if p_obj.title.strip().lower() == t_low:
-                    matched_kb_pid = kb_pid
-                    break
+        matched_kb_pid = self._resolve_kb_pid(pid, title)
 
         if matched_kb_pid and matched_kb_pid in self._pid_to_idx:
             idx = self._pid_to_idx[matched_kb_pid]
@@ -849,7 +1081,22 @@ class ExploreEngine:
             )
 
         now_iso = datetime.now(timezone.utc).isoformat()
+        canonical_pid = matched_kb_pid or pid
+        if not matched_kb_pid:
+            c_hash = self._external_content_hash(title, abstract, clean_facets)
+            self._ext_vec_cache[("sbert-mpnet", f"{canonical_pid}|{c_hash}")] = (vecs, masks)
+            self._save_external_vectors_db("sbert-mpnet", [(canonical_pid, c_hash, vecs, masks)])
         with self._connect() as conn:
+            # Deduplicate per user by normalized title or canonical_pid so re-analyzing
+            # the same paper with a new analysis_id/embedding overwrites cleanly instead of duplicating.
+            conn.execute(
+                """
+                DELETE FROM profile_interactions
+                WHERE user_id = ?
+                  AND (paper_id = ? OR LOWER(TRIM(title)) = LOWER(TRIM(?)))
+                """,
+                (uid, canonical_pid, title),
+            )
             conn.execute(
                 """
                 INSERT OR REPLACE INTO profile_interactions (
@@ -859,7 +1106,7 @@ class ExploreEngine:
                 """,
                 (
                     uid,
-                    pid,
+                    canonical_pid,
                     req.analysis_id,
                     title,
                     abstract,
@@ -958,7 +1205,7 @@ class ExploreEngine:
         method: str = "weighted_facets",
         top_k: int = 18,
         offset: int = 0,
-        emb_key: str = "bert-base",
+        emb_key: str = "sbert-mpnet",
     ) -> Tuple[List[ExploreRecommendationItem], bool]:
         corpus_mat = self.service.dense_corpus.get(emb_key) or self.service.corpus_dense
         corpus_mask = self.service.dense_corpus_mask.get(emb_key) or self.service.corpus_dense_mask
@@ -1168,7 +1415,7 @@ class ExploreEngine:
     def get_recommendations(
         self,
         user_id: str,
-        embedding: str = "bert-base",
+        embedding: str = "sbert-mpnet",
         method: str = "weighted_facets",
         top_k: int = 18,
         offset: int = 0,
@@ -1234,7 +1481,7 @@ class ExploreEngine:
         exclude_titles = {(r["title"] or "").strip().lower() for r in rows}
 
         emb_key = normalize_embedding_model(embedding)
-        if emb_key == "tfidf":
+        if emb_key == "tfidf" or not bool(self.service.dense_corpus.get(emb_key)):
             items, has_more = self._rank_against_kb_tfidf(
                 profile_rows=rows,
                 exclude_ids=exclude_ids,
@@ -1244,35 +1491,105 @@ class ExploreEngine:
                 offset=offset,
             )
             emb_used = "tfidf"
-        elif emb_key in ("specter2", "sbert-mpnet") and bool(self.service.dense_corpus.get(emb_key)):
+        else:
+            # Unified fast dense path for sbert-mpnet & specter2:
+            # 1) Reuse precomputed KB vectors via _resolve_kb_pid (handles PXXXXXX, ana_kb_pXXXXXX_..., and title match)
+            # 2) Reuse RAM cache for external papers keyed by (emb_key, paper_id|content_hash)
+            # 3) Reuse persistent SQLite external_paper_vectors (is_external=1, never recommended as candidates)
+            # 4) Batch-encode ONLY brand-new uncached external texts in ONE forward pass, then persist to SQLite
             sp_mat = self.service.dense_corpus[emb_key]
             sp_mask = self.service.dense_corpus_mask[emb_key]
-            pid_to_idx = {pid: idx for idx, pid in enumerate(self.service.corpus_pids)}
-            sp_model = None
+
+            row_vecs: List[Dict[str, np.ndarray]] = []
+            row_masks: List[Dict[str, bool]] = []
+            ext_candidates: List[Tuple[int, sqlite3.Row, Dict[str, Any], str]] = []
+
+            for r_idx, r in enumerate(rows):
+                kb_pid = self._resolve_kb_pid(r["paper_id"], r["title"])
+                if kb_pid is not None:
+                    idx = self._pid_to_idx[kb_pid]
+                    v_map = {f: sp_mat[f][idx].astype(np.float32) for f in FIELDS}
+                    m_map = {f: bool(sp_mask[f][idx]) for f in FIELDS}
+                    row_vecs.append(v_map)
+                    row_masks.append(m_map)
+                    continue
+
+                f_map = json.loads(r["facets_json"] or "{}")
+                c_hash = self._external_content_hash(r["title"], r["abstract"], f_map)
+                cache_key = f"{r['paper_id']}|{c_hash}"
+                cached = self._ext_vec_cache.get((emb_key, cache_key))
+                if cached is not None:
+                    row_vecs.append(cached[0])
+                    row_masks.append(cached[1])
+                    continue
+
+                v_map = {f: np.zeros(self.dim, dtype=np.float32) for f in FIELDS}
+                m_map = {f: False for f in FIELDS}
+                row_vecs.append(v_map)
+                row_masks.append(m_map)
+                ext_candidates.append((r_idx, r, f_map, c_hash))
+
+            db_ext_map = self._load_external_vectors_db(
+                emb_key, [r["paper_id"] for _, r, _, _ in ext_candidates]
+            )
+            pending_encode_items: List[Tuple[int, str, str]] = []  # (row_idx, field, text)
+            pending_save_meta: List[Tuple[int, str, str]] = []  # (row_idx, paper_id, content_hash)
+
+            for r_idx, r, f_map, c_hash in ext_candidates:
+                pid_ext = r["paper_id"]
+                db_hit = db_ext_map.get(pid_ext)
+                if db_hit is not None and db_hit[0] == c_hash:
+                    row_vecs[r_idx] = db_hit[1]
+                    row_masks[r_idx] = db_hit[2]
+                    self._ext_vec_cache[(emb_key, f"{pid_ext}|{c_hash}")] = (db_hit[1], db_hit[2])
+                    continue
+
+                pending_save_meta.append((r_idx, pid_ext, c_hash))
+                for field in FIELDS:
+                    txt = (
+                        f"{(r['title'] or '').strip()}. {(r['abstract'] or '').strip()}".strip(". ")
+                        if field == "whole_text"
+                        else "; ".join(
+                            str(x).strip() for x in (f_map.get(field) or []) if str(x).strip()
+                        )
+                    )
+                    if txt:
+                        pending_encode_items.append((r_idx, field, txt))
+
+            if pending_encode_items:
+                sp_model = self.service._get_dense_model(emb_key)
+                batch_texts = [t for _, _, t in pending_encode_items]
+                embs = sp_model.encode(
+                    batch_texts,
+                    batch_size=32,
+                    normalize_embeddings=True,
+                    show_progress_bar=False,
+                    convert_to_numpy=True,
+                )
+                for vec, (r_idx, field, _) in zip(embs, pending_encode_items):
+                    row_vecs[r_idx][field] = vec.astype(np.float32)
+                    row_masks[r_idx][field] = True
+
+            if pending_save_meta:
+                to_persist: List[Tuple[str, str, Dict[str, np.ndarray], Dict[str, bool]]] = []
+                for r_idx, pid_ext, c_hash in pending_save_meta:
+                    self._ext_vec_cache[(emb_key, f"{pid_ext}|{c_hash}")] = (
+                        row_vecs[r_idx],
+                        row_masks[r_idx],
+                    )
+                    to_persist.append((pid_ext, c_hash, row_vecs[r_idx], row_masks[r_idx]))
+                self._save_external_vectors_db(emb_key, to_persist)
+
             mean_vecs: Dict[str, np.ndarray] = {}
             mean_masks: Dict[str, bool] = {}
             for field in FIELDS:
                 acc = np.zeros(self.dim, dtype=np.float32)
                 cnt = 0
-                for r in rows:
-                    r_pid = r["paper_id"]
-                    if r_pid in pid_to_idx:
-                        idx = pid_to_idx[r_pid]
-                        if sp_mask[field][idx]:
-                            acc += sp_mat[field][idx].astype(np.float32)
-                            cnt += 1
-                    else:
-                        f_map = json.loads(r["facets_json"] or "{}")
-                        txt = (
-                            f"{(r['title'] or '').strip()}. {(r['abstract'] or '').strip()}".strip(". ")
-                            if field == "whole_text"
-                            else "; ".join(str(x).strip() for x in (f_map.get(field) or []) if str(x).strip())
-                        )
-                        if txt:
-                            if sp_model is None:
-                                sp_model = self.service._get_dense_model(emb_key)
-                            v = sp_model.encode([txt], normalize_embeddings=True, show_progress_bar=False, convert_to_numpy=True)[0].astype(np.float32)
-                            acc += v
+                for v_map, m_map in zip(row_vecs, row_masks):
+                    if m_map.get(field, False):
+                        vec = v_map[field]
+                        if np.linalg.norm(vec) > 0:
+                            acc += vec
                             cnt += 1
                 if cnt > 0:
                     mean_v = acc / float(cnt)
@@ -1294,42 +1611,6 @@ class ExploreEngine:
                 emb_key=emb_key,
             )
             emb_used = emb_key
-        else:
-            # Compute 5-Facet Mean Vector User Profile (averaging only PRESENT facets, then L2-normalizing)
-            mean_vecs = {}
-            mean_masks = {}
-            for field in FIELDS:
-                acc = np.zeros(self.dim, dtype=np.float32)
-                cnt = 0
-                for r in rows:
-                    m_dict = json.loads(r["bert_masks_json"] or "{}")
-                    if not m_dict.get(field, False):
-                        continue
-                    v_dict = _unpack_vectors(r["bert_vecs_blob"], self.dim)
-                    vec = v_dict[field]
-                    if np.linalg.norm(vec) > 0:
-                        acc += vec
-                        cnt += 1
-                if cnt > 0:
-                    mean_v = acc / float(cnt)
-                    norm = float(np.linalg.norm(mean_v))
-                    mean_vecs[field] = (mean_v / norm).astype(np.float32) if norm > 0 else acc
-                    mean_masks[field] = norm > 0
-                else:
-                    mean_vecs[field] = acc
-                    mean_masks[field] = False
-
-            items, has_more = self._rank_against_kb_bert(
-                query_vecs=mean_vecs,
-                query_masks=mean_masks,
-                exclude_ids=exclude_ids,
-                exclude_titles=exclude_titles,
-                method=method,
-                top_k=top_k,
-                offset=offset,
-                emb_key="bert-base",
-            )
-            emb_used = "bert-base"
 
         return ExploreRecommendationsResponse(
             user_id=uid,

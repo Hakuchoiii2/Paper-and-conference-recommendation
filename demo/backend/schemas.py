@@ -149,7 +149,7 @@ class CreateAnalysisRequest(BaseModel):
     abstract: str
     model_key: str
     mode: AnalysisMode = "live"
-    embedding_model: Optional[str] = "tfidf"
+    embedding_model: Optional[str] = "sbert-mpnet"
     paper_ranking_method: PaperRankingMethod = "whole_text"
     conference_ranking_method: ConferenceRankingMethod = "fulltext_softmax"
     target_facet: TargetFacet = "overall"
