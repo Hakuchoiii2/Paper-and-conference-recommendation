@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../../data/exp_a/final/README.md).
+
 # Pilot50 v3.7 — bổ sung coverage và bảo toàn bản sửa review
 
 **Cập nhật sau chạy:** kernel9 đã COMPLETE, đủ50 bài, hash/audit replay qua.
@@ -61,5 +63,5 @@ ngưỡng0,85. Báo cả micro/macro và từng facet. Rà riêng method rỗng,
 JTV/TARN/MCMM, negative BLEU finding, qualifier và số nhãn dư do preservation.
 Mốc3.6:micro53,8462%, method58,30%, contribution48,25%, dataset80,00%.
 
-[Xác minh push/kernel9](../../../data/exp_a/.kaggle/review/pilot50_v3_7_push_verification.json) ·
+Xác minh push/kernel9 (tệp cục bộ ngoài Git `data/exp_a/.kaggle/review/pilot50_v3_7_push_verification.json`) ·
 [Chẩn đoán ưu tiên trước sửa](archive/README.md)

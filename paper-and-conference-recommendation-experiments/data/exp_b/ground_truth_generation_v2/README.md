@@ -1,6 +1,6 @@
 # Ground truth generation v2
 
-V2 chuẩn bị bài mốc cho quy trình hai LLM chấm/ranking độc lập, sau đó một LLM
+V2 chuẩn bị bài mốc cho quy trình hai lượt chấm độc lập, sau đó một LLM
 reviewer tổng hợp. Code trong thư mục này **chỉ kiểm tra dữ liệu và chọn tối đa
 50 bài mốc**; không trích xuất facet, lấy pool 100 bài, gọi LLM hay tạo consensus.
 Flow cũ trong `../ground_truth_generation/` được giữ nguyên.
@@ -14,8 +14,8 @@ ground_truth_generation_v2/
   README.md                 # Quy trình này
   output/                   # Sinh khi chạy: query, split và báo cáo
   llm_results/
-    llm_a/                  # Kết quả độc lập của LLM A
-    llm_b/                  # Kết quả độc lập của LLM B
+    llm_a/                  # Lượt chấm độc lập thứ nhất
+    llm_b/                  # Lượt chấm độc lập thứ hai
   reviewed/                 # Kết quả cuối cùng sau reviewer
 ```
 
@@ -72,41 +72,8 @@ Title/abstract chỉ được giữ nếu có trong silver, không tự đọc n
 Muốn tạo input LLM có văn bản gốc, ghép ID đã chọn với
 `../data_preparation/input/papers.jsonl` theo `paper_id` ở bước chuẩn bị riêng.
 
-## 2. Hai LLM chấm và ranking độc lập
+## 2. Nhãn của release reviewed_20261214
 
-Đây là quy trình làm tiếp bên ngoài script, chưa được tự động hóa:
+Theo mục 3.2.4, GPT-5.6 Luna chấm hai lượt trên 210.450 cặp theo sáu mục tiêu. GPT-6.0 Luna phân xử bất đồng có đủ căn cứ. Trong `reviewed_pairs.json`, 1.052.348 quyết định có nguồn `automatic`, 174.488 có nguồn `api` và 35.864 có nguồn `missing_silver`. Giữ riêng nhóm thiếu căn cứ khi kiểm tra nguồn nhãn.
 
-1. Khóa danh sách bài mốc và split sau khi chọn, kể cả khi ít hơn 50.
-2. Dùng corpus cố định từ `data_preparation/input/papers.jsonl`, giữ paper_id,
-   title và abstract gốc; đối chiếu IDs với validated silver. Corpus ứng viên
-   không bị giới hạn chỉ còn những bài đủ năm facet.
-3. Cho A/B cùng dữ liệu, cùng rubric grade 0–3 và cùng yêu cầu đầu ra. Mỗi query
-   xét toàn corpus, loại chính nó. Corpus hiện có 4.210 bài thì còn 4.209
-   candidates/query. Không dùng pool 100 candidates từ flow cũ.
-4. A/B làm độc lập, không xem kết quả của nhau; ghi model/version, prompt,
-   tham số và thời điểm chạy vào thư mục tương ứng.
-5. Lưu kết quả vào `llm_results/llm_a/` và `llm_results/llm_b/`.
-
-Định dạng bàn giao đề xuất: JSONL, mỗi dòng có `query_id`, `candidate_id`,
-`grade` (0–3), `rank`, `reason`. Giữ đầy đủ các cặp để reviewer đối chiếu,
-kiểm tra ID, không trùng, rank liên tiếp, không chứa chính query và đủ số lượng.
-Đây là quy ước bàn giao, script chọn bài mốc không tạo/kiểm tra kết quả LLM.
-
-## 3. Reviewer chốt ground truth
-
-Reviewer nhận cùng văn bản gốc, rubric và kết quả A/B; đối chiếu grade/rank,
-giải quyết bất đồng với lý do và evidence. Ghi rõ trường hợp dùng heuristic,
-không gọi đó là review trực tiếp bằng LLM. Lưu kết quả trong `reviewed/`:
-
-- Nhãn cuối đầy đủ, giữ `grade_a`, `grade_b`, `final_grade`, lý do và evidence.
-- Consensus Top 100/query (nếu cần tương thích cách đánh giá hiện tại).
-- Ghi chú review, model reviewer, rubric, quy tắc xử lý bất đồng và hạn chế.
-
-Giữ nguyên ground truth đã chốt khi so sánh khả năng trích xuất facet của các LLM.
-Mỗi extractor nhận cùng văn bản gốc; ranker, encoder, corpus, split và cấu hình
-đánh giá phải được cố định. Nếu chỉ lưu nhãn Top 100, phải báo độ phủ nhãn khi
-đánh giá các ranking mới.
-
-V2 không tự thay input của `ranking/run_dev_test.py`. Runner hiện tại vẫn dùng
-query split và consensus trong folder cũ. Chỉ chuyển sang v2 khi đã có kết quả
-A/B, review hoàn chỉnh và đã cập nhật đường dẫn cùng kiểm tra ID tương ứng.
+Xem [hướng dẫn xuất release và chạy ranking](../multifacet_v1/README.md). Quy trình Top 100 và consensus của [phiên bản cũ](../ground_truth_generation/README.md) thuộc **LEGACY**.

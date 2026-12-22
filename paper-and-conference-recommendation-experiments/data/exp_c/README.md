@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../docs/README.md).
+
 # Dữ liệu C — Users, profile ẩn và lịch sử tìm kiếm
 
 [Chỉ mục dữ liệu](../README.md) · [Scorer C](../../scripts/exp_c/README.md) · [Protocol](../../docs/EXPERIMENT_PROTOCOL.md)

@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](README.md).
+
 # Rà soát báo cáo đồ án: giữ A, B và conference
 
 Ngày rà soát: 24/10/2026. Phạm vi: tài liệu và artifact trên máy, không kiểm tra trạng thái Kaggle trực tuyến, không chạy lại thực nghiệm. Chỉ tạo báo cáo này; chưa sửa, di chuyển hoặc xóa tài liệu cũ, code, config, dữ liệu hay model.

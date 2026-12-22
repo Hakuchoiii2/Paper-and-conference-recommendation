@@ -1,5 +1,8 @@
 # DS300 FacetRec — Demo Web App
 
+Ứng dụng minh họa dùng TF-IDF và BGE-small. Các bảng trong [báo cáo nghiên cứu](../paper-and-conference-recommendation-experiments/README.md) dùng TF-IDF, Sentence-BERT và SPECTER2. Xem [kết quả chương 6](../paper-and-conference-recommendation-experiments/results/conference_multifacet_v1/run_001/README.md) khi đối chiếu điểm hội nghị.
+
+
 Ứng dụng web hỗ trợ **trích xuất năm facet khoa học có dẫn chứng**, **gợi ý bài báo liên quan**, **gợi ý hội nghị phù hợp** và **so sánh các LLM extractor** từ Title & Abstract của manuscript.
 
 ---

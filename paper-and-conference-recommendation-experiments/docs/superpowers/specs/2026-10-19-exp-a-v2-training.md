@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../README.md).
+
 # Exp A v2 training and workspace cleanup
 
 Approved direction: the user accepted the three-step in-chat design and said to try it, then asked for workspace cleanup. Proceed in the named Windows project. The old adapter failing a changed prompt is diagnostic evidence, not a requirement that v1 must pass v2 before training. Data quality and preflight still gate upload/training.

@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../../data/exp_a/final/README.md).
+
 # Evaluation of scientific facets extracted with LLMs
 
 Research date: 2026-10-16. Scope: LLMs producing scientific-paper facets or structured information, with primary-source evaluation evidence. This note does not treat sentence classification or generic person/location NER as equivalent to our `problem/task/method/dataset/contribution` extraction.

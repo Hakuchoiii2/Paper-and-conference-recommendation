@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../docs/README.md).
+
 # Exp D — Suy similar/different trong phiên
 
 [Chỉ mục script](../README.md) · [Generator D](../../data/exp_d/README.md) · [Profile C](../exp_c/README.md) · [Giao diện chung](../BASELINE_GUIDE.md)

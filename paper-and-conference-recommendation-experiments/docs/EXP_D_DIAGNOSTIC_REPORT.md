@@ -1,3 +1,5 @@
+> **LEGACY · Phiên bản trước split clean Validated Silver.** Xem [tài liệu dùng cho báo cáo DS300](../results/conference_multifacet_v1/run_001/README.md).
+
 # BÁO CÁO CHẨN ĐOÁN CHUYÊN SÂU EXP D1–D4: ĐIỀU KIỆN PHÁT HUY HIỆU QUẢ CỦA BIỂU DIỄN 5 KHÍA CẠNH TRONG KHUYẾN NGHỊ HỘI NGHỊ
 
 > **Giao thức:** `conference-cv-v2` | **Backend:** `bert` (`google-bert/bert-base-uncased`) | **Train:** `602` bài ($\le 2015$) | **Test:** `168` bài ($2016\text{--}2019$) | **Ứng viên:** `30` hội nghị | **Tuning ID (SHA-256):** `42d1a4e8fb34ab0864d4ab64a7fe306ccd7d045e3c8e0d9cc19f7b8a7dc42ef0`

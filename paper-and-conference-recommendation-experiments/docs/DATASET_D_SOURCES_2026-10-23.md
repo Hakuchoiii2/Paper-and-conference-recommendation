@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](README.md).
+
 # Dataset D: scientific search sessions and interaction logs
 
 Checked 2026-10-23. Primary sources only. Access statements below distinguish a published release from a successfully retrieved data file. No complete archive was downloaded during this check.

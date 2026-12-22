@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm B trước release reviewed_20261214.** Xem [tài liệu dùng cho báo cáo DS300](../multifacet_v1/README.md).
+
 # EXP-B Paper Ranking
 
 EXP-B so sánh ba cách tìm bài báo liên quan từ một bài truy vấn: Full-text Embedding, Equal-weight Facet Ranking và Weighted Facet Ranking. Cả ba dùng BERT Base Uncased và cùng tập query. DEV có 15 query để chọn cấu hình Weighted. TEST có 35 query để so sánh kết quả sau khi khóa trọng số.

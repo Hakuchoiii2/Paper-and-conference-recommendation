@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../../data/exp_a/final/README.md).
+
 # QLoRA v2 — kết quả training, 19/10/2026
 
 **Train hoàn tất và adapter đã được kiểm chứng. Chọn checkpoint epoch 2 (`checkpoint-118`); chưa có kết quả generation/F1 của adapter v2.**

@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../README.md).
+
 # Exp A sequential Llama/Gemma run
 
 Goal: archive the current Qwen8B results and prepare a Kaggle bundle that completes Llama8B before Gemma9B, with two generation workers per model.

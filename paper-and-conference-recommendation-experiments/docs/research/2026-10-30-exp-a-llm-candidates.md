@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../README.md).
+
 # Exp A: open-weight extraction candidates
 
 Researched 2026-10-30 against first-party model cards. This is a candidate list for title/abstract -> five-facet JSON, not a claim of measured task quality or Kaggle T4 feasibility. No GPU experiments were run for this note.

@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../../data/exp_a/final/README.md).
+
 # QLoRA v1 execution record
 
 Design: QLORA_V1_DESIGN_2026-10-16.md. User requested execution and latest70/15/15

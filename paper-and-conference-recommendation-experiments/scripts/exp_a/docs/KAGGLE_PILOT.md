@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../../data/exp_a/final/README.md).
+
 # Qwen — Kaggle pilot 50 bài
 
 ## Lượt hiện hành: prompt 3.6, T4 ×2
@@ -36,7 +38,7 @@ output `generated_v3_4_pilot50/`. 157 test qua; source remote khớp bản gửi
 log xác nhận hai T4 và phục hồi đủ các phần.
 Xem [hồ sơ v3.4](archive/README.md),
 [push report](../../../data/exp_a/.kaggle/pilot/push_report.json) và
-[xác minh v3.4](../../../data/exp_a/.kaggle/review/pilot50_v3_4_recovery_verification.json).
+xác minh v3.4 (tệp cục bộ ngoài Git `data/exp_a/.kaggle/review/pilot50_v3_4_recovery_verification.json`).
 
 ## Lượt đã hoàn tất: prompt 3.3
 
@@ -44,12 +46,12 @@ Xem [hồ sơ v3.4](archive/README.md),
 Đã tải đủ 50 bài, kiểm hash/replay và chấm đạt **52,57% micro-F1**, tăng
 **0,68 điểm %** so với v3.1 có filter. 31 validation pass, 19 fallback.
 Xem [kết quả và lỗi v3.3](archive/README.md) và
-[xác minh hoàn tất](../../../data/exp_a/.kaggle/review/pilot50_v3_3_verification.json).
+xác minh hoàn tất (tệp cục bộ ngoài Git `data/exp_a/.kaggle/review/pilot50_v3_3_verification.json`).
 Dataset private version 4 đã ready trước khi push. Mã tải lại khớp SHA-256
 bản gửi; metadata xác nhận đúng owner, private, GPU T4 và Internet bật.
 147 test qua (87 project, 60 exp_A), review độc lập không còn lỗi chặn push.
 Push provenance v3.3 được giữ trong `kaggle_runs.prompt_3_3` của
-[comparison.json](../../../data/exp_a/evaluation/pilot50_comparison_ai_v1/comparison.json).
+comparison.json (tệp cục bộ ngoài Git `data/exp_a/evaluation/pilot50_comparison_ai_v1/comparison.json`).
 
 Lượt này chỉ sửa extraction: method tách thành kỹ thuật/tên mô hình gọn;
 task giữ mục tiêu và setting; contribution lấy đủ artifact và findings dương/âm,
@@ -91,7 +93,7 @@ Dataset đã ready trước khi push; mã tải lại khớp SHA-256 bản gửi
 xác nhận đúng owner, private và Internet bật. 139 test qua (87 project, 52 exp_A),
 review độc lập không còn lỗi chặn push. Hash/cấu hình/trạng thái lúc push được ghi
 trong `kaggle_runs.prompt_3_2` của
-[comparison.json](../../../data/exp_a/evaluation/pilot50_comparison_ai_v1/comparison.json);
+comparison.json (tệp cục bộ ngoài Git `data/exp_a/evaluation/pilot50_comparison_ai_v1/comparison.json`);
 hai tệp push_report/verification hiện hành đã chuyển sang lượt prompt 3.3.
 
 Lượt v3.2 giữ đúng 50 ID, seed, checkpoint model/revision, NF4, do_sample=false và ngân

@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../../data/exp_a/final/README.md).
+
 # Mô hình nhỏ và sai lệch khi trích xuất facet
 
 Ngày tra cứu: 2026-10-16. Đã đọc toàn văn 5 nguồn sơ cấp; vị trí trích dẫn dưới đây dùng số trang PDF, bắt đầu từ 1. Ghi chú đối chiếu kết quả hiện tại của exp_a với nghiên cứu; các phương án sửa tiếp vẫn cần thử nghiệm riêng.

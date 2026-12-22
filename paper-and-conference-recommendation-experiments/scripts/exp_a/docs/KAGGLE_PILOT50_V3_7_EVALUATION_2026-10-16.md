@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../../data/exp_a/final/README.md).
+
 # Pilot50 v3.7 — lấy thêm ý nhưng tăng nhãn dư
 
 Kernel **version9 / prompt3.7 đã COMPLETE**, đủ50 bài. Cùng reference AI v1,
@@ -136,11 +138,11 @@ hồi quy, chưa adjudicate độc lập mọi matched/extra/missing của toàn
 
 ## Bằng chứng và tái lập
 
-- [Report evaluator](../../../data/exp_a/evaluation/pilot50_v3_7_ai_v1/report.md),
+- Report evaluator (tệp cục bộ ngoài Git `data/exp_a/evaluation/pilot50_v3_7_ai_v1/report.md`),
   summary/manifest/per_paper cùng thư mục.
-- [Counts, delta, retry và raw/applied diagnostics](../../../data/exp_a/evaluation/pilot50_v3_7_ai_v1/error_analysis.json).
-- [50 ca có nguồn, nhãn v3.6/v3.7 và delta](../../../data/exp_a/evaluation/pilot50_v3_7_ai_v1/review_cases.jsonl).
-- [Xác minh source/input/hash/replay hoàn tất](../../../data/exp_a/.kaggle/review/pilot50_v3_7_completion_verification.json).
+- Counts, delta, retry và raw/applied diagnostics (tệp cục bộ ngoài Git `data/exp_a/evaluation/pilot50_v3_7_ai_v1/error_analysis.json`).
+- 50 ca có nguồn, nhãn v3.6/v3.7 và delta (tệp cục bộ ngoài Git `data/exp_a/evaluation/pilot50_v3_7_ai_v1/review_cases.jsonl`).
+- Xác minh source/input/hash/replay hoàn tất (tệp cục bộ ngoài Git `data/exp_a/.kaggle/review/pilot50_v3_7_completion_verification.json`).
 - Raw/applied đầy đủ: `data/exp_a/generated_v3_7_pilot50/annotation_metadata.jsonl`.
 - Kiểm download: `tmp/pilot37_verify.py`; phân tích: `tmp/pilot37_review.py`.
 

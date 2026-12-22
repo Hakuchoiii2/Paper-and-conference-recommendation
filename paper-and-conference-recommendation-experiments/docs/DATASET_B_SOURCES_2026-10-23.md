@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](README.md).
+
 # Nguồn dữ liệu B và phần ranking của D
 
 Ngày tra cứu: 2026-10-23. Chỉ xác minh trang nguồn và nội dung file qua web; chưa tải toàn bộ dataset. Không thay đổi quyết định hay config thực nghiệm hiện có.

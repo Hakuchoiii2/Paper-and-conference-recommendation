@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](docs/README.md).
+
 # Global data contract
 
 Versions: **corpus/A 1.0**, **B–E and evaluation 2.0**. Owner: Khai.

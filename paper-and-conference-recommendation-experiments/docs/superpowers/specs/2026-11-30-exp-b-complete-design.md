@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../README.md).
+
 # Thiết kế Exp B hoàn chỉnh
 
 Ngày thiết kế 30/11/2026. Cập nhật phần thực nghiệm ngày 06/12/2026. Phiên bản đề xuất `exp_b_multifacet_v1`.

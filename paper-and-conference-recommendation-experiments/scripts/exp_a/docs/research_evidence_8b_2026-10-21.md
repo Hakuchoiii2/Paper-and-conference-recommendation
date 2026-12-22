@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../../data/exp_a/final/README.md).
+
 # Bằng chứng nghiên cứu: IE trên mô hình 7–8B
 
 Ngày kiểm nguồn: 2026-10-21. Đọc toàn văn các phần phương pháp, kết quả và ablation; chỉ dùng nguồn tác giả/hội nghị. Không chạy thí nghiệm. Đây là ghi chú nguồn bổ trợ, chưa phải kiểm toán lỗi dự án.

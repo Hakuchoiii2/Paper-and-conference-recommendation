@@ -15,7 +15,11 @@ models/
 
 # Experiment datasets and ground truth are versioned; local evaluation stays ignored.
 /data/exp_*/evaluation/
-/results/
+/results/*
+!/results/conference_multifacet_v1/
+/results/conference_multifacet_v1/*
+!/results/conference_multifacet_v1/run_001/
+/results/conference_multifacet_v1/run_001/cache/
 /.test-tmp/
 
 # Ignore generated tables, LaTeX files, and exports
@@ -56,3 +60,14 @@ temp/
 tmp/
 paper-and-conference-recommendation-experiments/data/exp_b/ground_truth_generation/output/model_A_all_queries_evaluation.json
 paper-and-conference-recommendation-experiments/data/exp_b/ground_truth_generation/output/model_B_all_queries_evaluation.json
+
+!/results/conference_multifacet_v1/run_001/stage1/summary.csv
+!/results/conference_multifacet_v1/run_001/stage1/fixed_hparams_summary.csv
+
+
+# Six archived figures referenced by the legacy conference report.
+!/results/conference_recommendation_v2/
+/results/conference_recommendation_v2/*
+!/results/conference_recommendation_v2/figures/
+/results/conference_recommendation_v2/figures/*
+!/results/conference_recommendation_v2/figures/fig[1-6]_*.png

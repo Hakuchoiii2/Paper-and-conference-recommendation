@@ -45,11 +45,11 @@ final/
 
 ## Tải adapter từ Google Drive
 
-**Trọng số adapter không được push lên Git. Adapter sẽ được cung cấp qua Google Drive; tải riêng sau khi clone repo.**
+**Trọng số adapter không được push lên Git. Adapter có liên kết Google Drive bên dưới; tải riêng sau khi clone repo.**
 
-**Link Google Drive: [TODO — chủ repo sẽ chèn link tại đây.](https://drive.google.com/drive/folders/1HGhcJ3YKJ-GWo-yMLbPUwAbNtj2kTV4H?usp=sharing)**
+**Link Google Drive: [Tải adapter](https://drive.google.com/drive/folders/1HGhcJ3YKJ-GWo-yMLbPUwAbNtj2kTV4H?usp=sharing)**
 
-1. Mở link Drive ở trên sau khi được bổ sung, tải adapter của model cần dùng. Chạy entrypoint sinh corpus hiện tại chỉ cần **Qwen8B**; tải cả 5 khi cần dùng toàn bộ các model đã fine-tune.
+1. Mở link Drive ở trên và tải adapter của model cần dùng. Chạy entrypoint sinh corpus hiện tại chỉ cần **Qwen8B**; tải cả 5 khi cần dùng toàn bộ các model đã fine-tune.
 2. Giải nén để có đúng đường dẫn từ gốc repo: `data/exp_a/final/adapter/<model>/`. Tránh lồng thêm một cấp như `adapter/Qwen8B/Qwen8B/`.
 3. Giữ đầy đủ adapter, tokenizer và metadata trong cùng thư mục:
 
@@ -91,11 +91,11 @@ V-recall dùng ba lượt: trích năm facet → review/sửa có kiểm tra ngu
 
 Nguồn: [CSV metrics](results/llm_experiment_metrics.csv) và `results/<model>/results/experiment_summary.json`. Training summary có thể ghi checkpoint provisional theo dev loss; checkpoint export cuối theo validation F1 nằm trong `results/<model>/results/checkpoint_selection.json` và `adapter/<model>/training_metadata.json`.
 
-Qwen8B có thêm paired base test: precision22,55%, recall30,28%, micro-F1 25,85%, macro-F1 25,97%. Dòng base này không nằm trong bảng so sánh QLoRA ở trên. Bộ final chưa có kết quả downstream để suy ra thứ hạng paper/conference ranking từ F1 extraction.
+Qwen8B có thêm paired base test: precision22,55%, recall30,28%, micro-F1 25,85%, macro-F1 25,97%. Dòng base này không nằm trong bảng so sánh QLoRA ở trên. Đối chiếu với [Exp B](../../exp_b/multifacet_v1/results/stage2/summary.csv) và [hội nghị](../../../results/conference_multifacet_v1/run_001/README.md).
 
 ## Sinh corpus và tái lập
 
-Entrypoint là [generate.py](generate.py); xem [GENERATION.md](GENERATION.md) về môi trường, input, output và resume. Cấu hình mặc định đọc `data/processed/papers.jsonl`, ghi `data/exp_a/final/generated/` bằng Qwen8B. Chưa xác nhận đã sinh lại toàn bộ corpus bằng các adapter final.
+Entrypoint là [generate.py](generate.py); xem [GENERATION.md](GENERATION.md) về môi trường, input, output và resume. Cấu hình mặc định đọc `data/processed/papers.jsonl`, ghi `data/exp_a/final/generated/` bằng Qwen8B. [Năm nguồn Stage 2](../../shared_facets/README.md) đều có đủ 4.210 bài. Validated Silver của Stage 1 được xây dựng riêng từ Qwen3-4B-Instruct-2507.
 
 Các bộ điều phối train/evaluate: [Qwen8B](orchestration/Qwen8B/README.md), [Llama–Gemma](orchestration/gemma-llama/README.md), [Qwen4B/14B lượt gốc](orchestration/qwen4b-14b/README.md), [Qwen14B hai T4](orchestration/qwen14b/README.md). Chúng dùng nguồn/prompt/reference đã đóng băng trong bộ final và các bundle release được giữ để tái lập.
 

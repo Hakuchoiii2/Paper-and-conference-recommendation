@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../../docs/README.md).
+
 # Pilot D — Kiểm tra session direction
 
 [Generator D](../README.md) · [Runner D](../../../scripts/exp_d/README.md)

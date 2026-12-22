@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../../data/exp_a/final/README.md).
+
 # Exp A v1 → v2: bản cuối trước push train
 
 Cập nhật UTC: 2026-10-19T07:21:38.857997+00:00. Trạng thái: local preflight đạt; chưa push train, chưa có adapter/F1 v2.

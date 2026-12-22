@@ -1,5 +1,7 @@
 # Hướng dẫn thực nghiệm khuyến nghị hội nghị
 
+[Tra các bảng 6.1–6.4 trong run_001](../results/conference_multifacet_v1/run_001/README.md). Bảng 6.1 dùng `fixed_hparams_summary.csv` với k = 30, τ = 0,05, p = 0,5 và m = 3. Lệnh GĐ1 bên dưới tìm tham số bằng CV và ghi `summary.csv`. Các bảng cố định và phân tích bổ sung đã lưu riêng trong run_001. Dùng `run_local` trống khi chạy lại.
+
 **Mục tiêu** là đo xem việc thay LLM trích xuất 5 khía cạnh khoa học ảnh hưởng thế nào đến thứ hạng hội nghị. Mỗi bài Test có một nhãn là hội nghị đã xuất bản bài đó. Hệ thống xếp hạng 30 hội nghị dựa trên các bài đã công bố trước đó.
 
 | Bạn muốn làm gì? | Bắt đầu từ đâu? |
@@ -78,7 +80,7 @@ Sau đó hệ thống gộp điểm bài báo theo hội nghị. Với `sum_knn`
 Mỗi lần chạy chính thức nên dùng thư mục riêng. Chạy lại cùng đường dẫn có thể ghi đè lock và kết quả. Ví dụ sau giữ toàn bộ kết quả của lần chạy trong `$run`.
 
 ```powershell
-$run = 'results/conference_multifacet_v1/run_001'
+$run = 'results/conference_multifacet_v1/run_local'
 python -m scripts.conference_recommendation.stage1.run --model all --batch-size 16 --output $run
 if ($LASTEXITCODE -ne 0) { throw 'GĐ1 chưa hoàn tất' }
 $lock = Get-Content "$run/stage1/lock.json" -Raw | ConvertFrom-Json
@@ -99,29 +101,17 @@ $lock.cv
 Nếu mở cửa sổ PowerShell mới, đặt lại `$run` giống GĐ1. Kiểm tra danh mục trước khi chạy:
 
 ```powershell
-$run = 'results/conference_multifacet_v1/run_001'
+$run = 'results/conference_multifacet_v1/run_local'
 $registry = Get-Content data/shared_facets/manifest.json -Raw | ConvertFrom-Json
 $registry.models.PSObject.Properties | ForEach-Object {
     [pscustomobject]@{ Model = $_.Name; Status = $_.Value.status; Papers = $_.Value.count }
 }
 ```
 
-Khi Qwen8B còn `partial`, có thể chạy riêng bốn nguồn hoàn chỉnh:
+Cả năm nguồn đều đủ 4.210 bài. [Manifest](../data/shared_facets/manifest.json) ghi lại hai lượt tạo Qwen8B. Chạy cả năm với cùng cấu hình đã khóa.
 
 ```powershell
-python -m scripts.conference_recommendation.stage2.run --lock "$run/stage1/lock.json" --output $run --extractors Gemma9B Llama8B Qwen14B Qwen4B
-```
-
-Khi cập nhật Qwen8B, giữ nguyên bản `partial` để đối chiếu. Kiểm tra file tổng có 4.210 ID duy nhất, đúng văn bản, đủ 770 ID Conference và xác minh nguồn model của phần chạy bù. Đặt bản đầy đủ trong `data/shared_facets/Qwen8B/`. Cập nhật `models.Qwen8B` trong [manifest dùng chung](../data/shared_facets/manifest.json) với `path`, `status`, `count`, `queries` và `sha256` thực tế. Tính mã băm bằng:
-
-```powershell
-(Get-FileHash data/shared_facets/Qwen8B/papers_facets.jsonl -Algorithm SHA256).Hash.ToLowerInvariant()
-```
-
-Nếu đã chạy bốn model với cùng lock, chỉ cần bổ sung Qwen8B. Nếu chưa chạy model nào và đủ năm nguồn, bỏ tham số `--extractors` để chạy tất cả.
-
-```powershell
-python -m scripts.conference_recommendation.stage2.run --lock "$run/stage1/lock.json" --output $run --extractors Qwen8B
+python -m scripts.conference_recommendation.stage2.run --lock "$run/stage1/lock.json" --output $run
 ```
 
 GĐ2 giữ nguyên encoder, trọng số và cách gộp điểm. Mỗi model thay cả 602 bài Train và 168 bài Test. Vì vậy kết quả phản ánh ảnh hưởng của thay đổi toàn hệ thống. Không thể tách riêng ảnh hưởng phía truy vấn từ phép thử này. Với TF-IDF, từ vựng và IDF được học lại trên Train của mỗi nguồn.

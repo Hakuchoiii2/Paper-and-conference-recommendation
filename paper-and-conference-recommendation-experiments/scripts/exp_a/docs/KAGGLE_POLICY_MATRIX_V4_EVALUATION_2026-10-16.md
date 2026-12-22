@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../../data/exp_a/final/README.md).
+
 # Kaggle policy matrix v4 — kết quả 8B và kiểm tra local
 
 Kernel `htnkhi/exp-a-qwen-facet-matrix/4` đã COMPLETE. Đủ 30 paper ×3 nhánh,

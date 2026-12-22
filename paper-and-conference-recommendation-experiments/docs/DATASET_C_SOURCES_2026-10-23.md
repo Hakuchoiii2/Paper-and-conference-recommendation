@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](README.md).
+
 # Dataset sources for C: profile-to-paper recommendation
 
 Checked 2026-10-23. Recommendation: use **Scholar Inbox** for real personalized interactions; use CiteULike-A as a smaller established implicit-feedback comparison. LACE is a method/code source, not a distinct large user-click dataset.

@@ -1,0 +1,88 @@
+{
+  "source": {
+    "split": "temporal_2015_2016_2019_clean_validated_silver_v1",
+    "manifest": "ce42658c4c3b411969763f5d26efd167c24622dee95dba22129ffc87e47c5eda",
+    "reference": "c4c37506ed0b344647ed4e3dc58c47d7f802f455eb1bb94b762c922e4f88dc4d",
+    "exp_b": "f6b2992ac6cb7b1f43c6c03cf8212c5111fca65780e8d01a5513a16eb112ea95",
+    "common": "3f6027368d7cae88699510576aab7961de6ae44cd0a7959aa09fedf615bc4371"
+  },
+  "smoke": false,
+  "models": [
+    "tfidf",
+    "sentence-bert",
+    "specter2"
+  ],
+  "model": "specter2",
+  "seed": 42,
+  "n_splits": 5,
+  "encoder": {
+    "model": "specter2",
+    "checkpoint": "allenai/specter2_base+allenai/specter2",
+    "embedding_dimension": 768,
+    "max_length": 512,
+    "pooling": "CLS",
+    "normalized": true,
+    "cache_key": "c0c9cb82bb15c3db94db2288da5696e15964efd9540c1278661b067361c7d847",
+    "cache_path": "results\\conference_multifacet_v1\\run_001\\cache\\specter2\\c0c9cb82bb15c3db94db2288da5696e15964efd9540c1278661b067361c7d847",
+    "cache_hit": false
+  },
+  "config": {
+    "method": "BO4",
+    "weights": {
+      "problem": 0.1,
+      "task": 0.4,
+      "method": 0.0,
+      "dataset": 0.5,
+      "contribution": 0.0
+    },
+    "alpha": 0.3,
+    "aggregation": "temp_softmax",
+    "k": 30,
+    "tau": 0.05
+  },
+  "cv": {
+    "hit@1": 0.28898071625344357,
+    "hit@3": 0.6312534435261707,
+    "hit@5": 0.7491460055096418,
+    "mrr": 0.49342742869623,
+    "macro_hit@3": 0.3629261074529274
+  },
+  "folds": [
+    {
+      "hit@1": 0.371900826446281,
+      "hit@3": 0.6611570247933884,
+      "hit@5": 0.768595041322314,
+      "mrr": 0.5475415134299432,
+      "macro_hit@3": 0.3804526748971193
+    },
+    {
+      "hit@1": 0.2396694214876033,
+      "hit@3": 0.5867768595041323,
+      "hit@5": 0.743801652892562,
+      "mrr": 0.45484214804372913,
+      "macro_hit@3": 0.3077155794397174
+    },
+    {
+      "hit@1": 0.2833333333333333,
+      "hit@3": 0.6333333333333333,
+      "hit@5": 0.725,
+      "mrr": 0.4857133645675312,
+      "macro_hit@3": 0.3387987012987013
+    },
+    {
+      "hit@1": 0.275,
+      "hit@3": 0.6583333333333333,
+      "hit@5": 0.7833333333333333,
+      "mrr": 0.49939010789500976,
+      "macro_hit@3": 0.41522490919042643
+    },
+    {
+      "hit@1": 0.275,
+      "hit@3": 0.6166666666666667,
+      "hit@5": 0.725,
+      "mrr": 0.4796500095449371,
+      "macro_hit@3": 0.37243867243867246
+    }
+  ],
+  "hit3_std": 0.030914442949863705
+}

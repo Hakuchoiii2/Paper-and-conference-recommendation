@@ -1,8 +1,10 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../../data/exp_a/final/README.md).
+
 # Hướng cải tiến tiếp theo cho QLoRA v1
 
 Ngày: 21/10/2026. Trạng thái: **đề xuất để triển khai và thử nghiệm**, chưa sửa pipeline, prompt, nhãn hoặc adapter; chưa chạy pilot/training mới.
 
-**Cập nhật lựa chọn dữ liệu, 22/10/2026:** người dùng chọn pilot50 có sẵn thay cho việc chọn 50 bài từ dev100 ở mục 7. Dùng `facet_matrix_v2/8b_original` làm R0 (Micro F1 56,36; Macro F1 56,89), đã kiểm đủ 50 raw drafts và không giao QLoRA train/dev/test. R0 không cần inference lại; R2 dùng draft đã lưu và tối đa 2 calls review/repair mới để giữ cap 3 calls tính cả draft. Pilot này đã được dùng phát triển nhiều lần, không phải bộ xác nhận độc lập. Xem [bộ dữ liệu/R0 đã chuẩn bị](../../../data/exp_a/evaluation/base_v1_improvement_pilot50_20261022/README.md). R1/R2 chưa chạy.
+**Cập nhật lựa chọn dữ liệu, 22/10/2026:** người dùng chọn pilot50 có sẵn thay cho việc chọn 50 bài từ dev100 ở mục 7. Dùng `facet_matrix_v2/8b_original` làm R0 (Micro F1 56,36; Macro F1 56,89), đã kiểm đủ 50 raw drafts và không giao QLoRA train/dev/test. R0 không cần inference lại; R2 dùng draft đã lưu và tối đa 2 calls review/repair mới để giữ cap 3 calls tính cả draft. Pilot này đã được dùng phát triển nhiều lần, không phải bộ xác nhận độc lập. Xem bộ dữ liệu/R0 đã chuẩn bị (tệp cục bộ ngoài Git `data/exp_a/evaluation/base_v1_improvement_pilot50_20261022/README.md`). R1/R2 chưa chạy.
 
 ## 1. Mục tiêu và lựa chọn hướng đi
 

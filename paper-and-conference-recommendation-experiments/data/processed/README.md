@@ -4,9 +4,13 @@
 
 ## 1. Corpus này là gì?
 
-`papers.jsonl` là kho title/abstract duy nhất cho các exp. Mọi generator giữ nguyên paper_id và nội dung bài, không tạo một catalog paper mẫu khác để làm mock.
+`papers.jsonl` là corpus gốc. [Exp B](../exp_b/multifacet_v1/README.md) và hội nghị đọc snapshot tại `data/exp_b/data_preparation/input/papers.jsonl`. Mọi generator giữ nguyên paper_id và nội dung bài, không tạo một catalog paper mẫu khác để làm mock.
 
-Snapshot ingestion gồm **4.210 canonical records**, gộp từ CSFCube v1.1 và SciFact sau lọc phạm vi. Có 4.182 bài nguồn đại diện CSFCube và 28 SciFact. Các số ingestion và giới hạn nằm trong [báo cáo nguồn](../../docs/INGESTION_REPORT.md); tiến độ A/B–E phải xem manifest riêng.
+Snapshot ingestion gồm **4.210 canonical records**, gộp từ CSFCube v1.1 và SciFact sau lọc phạm vi. Có 4.182 bài nguồn đại diện CSFCube và 28 SciFact. Các số ingestion và giới hạn nằm trong [báo cáo nguồn](../../docs/INGESTION_REPORT.md); xem [các tập đánh giá](../README.md) để tra split từng thí nghiệm.
+
+Báo cáo dùng 4.210 bài. Mục tiêu 6.000 bài thuộc kế hoạch ban đầu.
+
+## LEGACY · Ghi chú và kiểm tra khi thu thập dữ liệu
 
 Số lượng còn chờ review phạm vi và năm nhóm cùng title nhưng khác abstract; SciFact có 15 bản ghi giáp ranh tạm loại. Corpus thiếu 1.790 so với mục tiêu làm việc 6.000; không thêm dữ liệu trùng/giả để bù.
 

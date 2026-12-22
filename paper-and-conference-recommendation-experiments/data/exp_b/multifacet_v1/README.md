@@ -1,45 +1,17 @@
-# Exp-B Multifacet v1
+# Exp B · Xếp hạng bài báo
 
-Thư mục này chứa release dữ liệu và runner ranking theo thiết kế multifacet ngày 30/11. Đây là luồng **tách biệt** với Exp-B cũ ở `data/exp_b/ranking/`; không thay đổi schema, input, output hay cách chạy pipeline cũ.
+[Phân tích chương 5](results/Bao_cao_tong_hop_Exp_B.md) · [Stage 1](results/exp_b_reviewed_20261214/ExpB_20261214.csv) · [Stage 2](results/stage2/summary.csv) · [Độ nhạy](results/stage2/sensitivity/summary.csv)
 
-## Cấu trúc
+## Dữ liệu của báo cáo
 
-```text
-data/exp_b/multifacet_v1/
-  build/
-    corpus_snapshot.jsonl
-    anchors_and_splits.json
-    candidate_universe.json
-    pairs.jsonl
-  annotation/
-    judge_1.jsonl
-    judge_2.jsonl
-    reviewed_pairs.jsonl
-    anchor_target_eligibility.json
-  evaluation_queries.json
-  ground_truth.json
-  ideal_rankings_top100.json
-  manifest.json
-  quality_report.json
-  ranking/
-    run.py
-  README.md
-```
+Release `reviewed_20261214` dùng 50 bài mốc × 4.209 ứng viên = 210.450 cặp. Mỗi cặp được chấm Overall và năm facet từ 0 đến 3. Loại nhãn null theo từng mục tiêu, giữ điểm 0. Bài mốc cần đủ thông tin và ít nhất một ứng viên có nhãn dương.
 
-Ba file ở thư mục gốc (`evaluation_queries.json`, `ground_truth.json`,
-`ideal_rankings_top100.json`) là input release cho ranking/evaluation. Các file
-trong `build/` và `annotation/` là dữ liệu hỗ trợ dựng release, provenance và
-resume annotation; runner không tạo hoặc sửa chúng. `manifest.json` và
-`quality_report.json` do quy trình chuẩn bị dữ liệu cung cấp. Hiện runner kiểm
-tra schema, tính nhất quán giữa ba file release và SHA-256 của ground truth trong
-ideal rankings trước khi chạy.
+| Split | Bài mốc | Overall | Problem | Task | Method | Dataset | Contribution | Truy vấn |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Dev | 15 | 14 | 15 | 14 | 15 | 13 | 15 | 86 |
+| Test | 35 | 35 | 35 | 35 | 34 | 28 | 34 | 201 |
 
-Runner cũng đọc văn bản từ `build/corpus_snapshot.jsonl` nếu file này đã có;
-nếu chưa có thì dùng corpus chuẩn `data/processed/papers.jsonl`. Mặc định
-`F_ref` lấy từ `data/exp_a/generated/facets_silver.jsonl`. Nếu chọn snapshot hay
-facet source khác, truyền rõ `--papers` và `--facets`. Mỗi record phải dùng
-canonical `paper_id`; facets cần đủ năm key. Văn bản facet được ghép theo thứ tự
-concept rồi evidence, loại bỏ đoạn trùng chính xác.
+Các CSV đã có trong Git. Để chạy lại, đặt `evaluation_queries.json`, `ground_truth.json`, `ideal_rankings_top100.json` vào `data/exp_b/multifacet_v1/releases/reviewed_20261214/`. Ba tệp này và đầu vào reviewer đầy đủ nằm ngoài Git. Nếu chỉ có `reviewed_pairs.json`, xem bước xuất release bên dưới. Thiếu cả hai nguồn thì chỉ có thể đọc kết quả đã lưu.
 
 ## Cài đặt môi trường
 
@@ -50,9 +22,36 @@ Sentence-BERT mặc định là `sentence-transformers/all-mpnet-base-v2`; có t
 checkpoint và revision qua CLI. Lần đầu chạy model pretrained cần truy cập được
 model registry hoặc cache checkpoint tương ứng.
 
-## Chạy
+## Chạy Stage 1 và Stage 2
 
-### Chuyển kết quả reviewer thành release
+Từ thư mục experiments, dùng PowerShell. Kiểm tra dữ liệu trước khi tải encoder.
+
+```powershell
+$b = 'data/exp_b/multifacet_v1'
+$release = "$b/releases/reviewed_20261214"
+$inputsB = @('--dataset-dir', $release, '--papers', 'data/exp_b/data_preparation/input/papers.jsonl', '--facets', 'data/exp_b/data_preparation/output/validated_silver.jsonl')
+python "$b/ranking/run.py" @inputsB --check-only
+```
+
+Kết quả mong đợi gồm 4.210 bài, 50 bài mốc, 210.450 cặp và 287 truy vấn. Mỗi encoder có một thư mục riêng. Stage 1 chọn trọng số BO3, BO4 và β của BF4 trên Dev rồi khóa trước Test. Stage 2 thay đồng thời nguồn facet của query và ứng viên, giữ nguyên cấu hình BO4 và BF4.
+
+```powershell
+$out = "results/exp_b/run_$(Get-Date -Format yyyyMMdd_HHmmss)"
+foreach ($model in 'tfidf','sentence-bert','specter2') {
+    python "$b/ranking/run.py" @inputsB --models $model --split all --output "$out/stage1/$model"
+    if ($LASTEXITCODE) { throw "Stage 1 $model" }
+    python "$b/stage 2/run.py" --model $model --dataset-dir $release --lock "$out/stage1/$model/locked_config.json" --output "$out/stage2" --extractors silver Gemma9B Llama8B Qwen14B Qwen4B Qwen8B
+    if ($LASTEXITCODE) { throw "Stage 2 $model" }
+}
+```
+
+Để kiểm tra riêng một encoder, chỉ giữ tên đó trong vòng lặp. [Chi tiết Stage 2](stage%202/README.md). Khi dùng lại lock gốc phải có đúng dữ liệu, mã băm và checkpoint. Lệnh trên tạo lock mới trong thư mục riêng.
+
+## Cách đọc điểm
+
+BO1 chỉ dùng title và abstract (Full), BO2 dùng năm facet đều nhau, BO3 dùng trọng số Dev, BO4 kết hợp Full với facet có trọng số. BF1 dùng Full, BF3 dùng facet đích, BF4 kết hợp cả hai. Khi một phía thiếu facet, dùng điểm Full. BF macro tính nDCG@10 trung bình trong từng facet rồi lấy trung bình đều năm facet. Các biến thể khác trong runner là phân tích bổ sung.
+
+## Tùy chọn · Chuyển kết quả reviewer thành release
 
 `export_reviewed.py` nhận `reviewed_pairs.json` theo contract trong
 `docs/prompts/exp_b_v2_reviewer.md`. Script dùng Python standard library, không
@@ -61,7 +60,7 @@ cần encoder hay scikit-learn. Chạy từ thư mục gốc experiments:
 ```powershell
 python .\data\exp_b\multifacet_v1\export_reviewed.py `
   --reviewed .\data\exp_b\ground_truth_generation_v2\reviewed\reviewed_pairs.json `
-  --dataset-id exp_b_multifacet_release_001
+  --dataset-id exp_b_reviewed_20261214 --output ./data/exp_b/multifacet_v1/releases/reviewed_20261214
 ```
 
 Mặc định đọc selected queries trong `ground_truth_generation_v2/output/`, corpus
@@ -95,52 +94,6 @@ khi publish. Mặc định từ chối ghi đè; `--overwrite` cho phép thay re
 Ground truth lưu đường dẫn/hash các nguồn và tham chiếu reviewer gốc để tra
 provenance; giữ nguyên các nguồn này sau khi export. Exporter không copy corpus
 hay đổi nguồn facet mặc định của ranking.
-
-Với các nguồn mặc định trên, chạy ranking bằng đúng corpus/silver đã review:
-
-```powershell
-python .\data\exp_b\multifacet_v1\ranking\run.py --check-only `
-  --papers .\data\exp_b\data_preparation\input\papers.jsonl `
-  --facets .\data\exp_b\data_preparation\output\validated_silver.jsonl
-python .\data\exp_b\multifacet_v1\ranking\run.py --split all `
-  --papers .\data\exp_b\data_preparation\input\papers.jsonl `
-  --facets .\data\exp_b\data_preparation\output\validated_silver.jsonl
-```
-
-### Ranking
-
-Chạy các lệnh sau từ thư mục gốc
-`paper-and-conference-recommendation-experiments`:
-
-```powershell
-python .\data\exp_b\multifacet_v1\ranking\run.py --check-only
-python .\data\exp_b\multifacet_v1\ranking\run.py --split dev
-python .\data\exp_b\multifacet_v1\ranking\run.py --split test
-```
-
-`--check-only` xác thực input và báo số anchor/cặp/query, không tải encoder. DEV
-chọn weights BO3/BO4 và beta BF4 chỉ bằng DEV, rồi lưu `locked_config.json`.
-TEST yêu cầu config đã khóa và dừng nếu hash release, corpus, facets hoặc
-checkpoint không khớp. `--split all` chạy DEV tuning trước rồi xuất cả DEV và
-TEST; tùy chọn `--models tfidf`, `--models sentence-bert` hoặc
-`--models specter2` để chạy riêng. Có thể đặt nguồn dữ liệu/model và thư mục kết quả:
-
-```powershell
-python .\data\exp_b\multifacet_v1\ranking\run.py --split dev `
-  --papers .\data\exp_b\multifacet_v1\build\corpus_snapshot.jsonl `
-  --facets .\data\exp_a\generated\facets_silver.jsonl `
-  --sbert-model sentence-transformers/all-mpnet-base-v2 `
-  --sbert-revision 0123456789abcdef `
-  --output .\results\exp_b\multifacet_v1\exp_b_multifacet_release_001\run_001
-```
-
-Để retune trên DEV sau khi đổi input/checkpoint, thêm `--tune-on-dev`. Chạy lại
-một split đã có ranking cần `--overwrite`; mặc định runner từ chối ghi đè.
-Không tune theo test score.
-
-`--split all` ghi ranking và per-query metrics vào hai thư mục `dev/` và
-`test/` riêng. Aggregate/manifest cấp run có `artifacts_by_split` trỏ tới các
-file đó. Chạy lại có ranking ở một trong hai split cũng cần `--overwrite`.
 
 ## Đầu ra
 

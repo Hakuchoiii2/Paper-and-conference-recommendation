@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm B trước release reviewed_20261214.** Xem [tài liệu dùng cho báo cáo DS300](../multifacet_v1/README.md).
+
 ﻿# EXP-B initial ground truth
 
 The generator reads only `data_preparation/output/validated_silver.jsonl`.

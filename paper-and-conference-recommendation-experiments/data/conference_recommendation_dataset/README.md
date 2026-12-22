@@ -1,12 +1,19 @@
-# Conference Recommendation Dataset
+# Dữ liệu hội nghị · Chương 6
+
+Dùng [split Validated Silver v1](5_mapping_reviewed/splits/temporal_2015_2016_2019_clean_validated_silver_v1/manifest.json) của CSFCube. Có 30 hội nghị, 602 bài lịch sử đến hết 2015 và 168 bài Test từ 2016 đến 2019. Từ 186 bài Test ban đầu, loại 15 bài trùng Train và 3 bài trùng Valid của Exp A. Mỗi hội nghị có ít nhất 5 bài, trong đó ít nhất 3 bài lịch sử và 1 bài Test.
+
+[Quy trình mapping](5_mapping_reviewed/README.md) · [Hướng dẫn chạy](../../docs/CONFERENCE_GUIDE.md) · [Kết quả](../../results/conference_multifacet_v1/run_001/README.md)
+
+## LEGACY · Split raw trước khi loại trùng
+
 
 Chỉ dùng CSFCube; bản 5 là bộ đã review mapping để thực nghiệm. Có **1.090 bài matched / 163 hội nghị hoặc joint**; split theo năm raw giữ **30 hội nghị, 602 train + 186 test**. Train ≤ 2015, test 2016–2019; mỗi hội nghị có tổng ≥ 5 bài matched và ít nhất 3 train + 1 test.
 
 Xem [report](Report_dataset.md), [schema](schema_conference.md) và [phương pháp review bản 5](5_mapping_reviewed/METHOD_REVIEW_V5.md). Nhãn đã đối chiếu nguồn kết hợp AI review, chưa phải gold do người chấm độc lập xác nhận.
 
-## Bản chốt và dữ liệu dùng tiếp
+### Bản mapping ban đầu
 
-**Chốt dùng `5_mapping_reviewed/` cho các giai đoạn tiếp theo.** Các bản 1–4 giữ để đối chiếu lịch sử. Mapping đầy đủ nằm ở `5_mapping_reviewed/output/`; khi chạy thực nghiệm, dùng trực tiếp split đã chia sẵn trong **`5_mapping_reviewed/splits/temporal_2015_2016_2019/`**, không lấy toàn bộ matched để tự chia lại.
+**Chốt dùng `5_mapping_reviewed/` cho các giai đoạn tiếp theo.** Các bản 1–4 giữ để đối chiếu lịch sử. Mapping đầy đủ nằm ở `5_mapping_reviewed/output/`; lần chạy cũ dùng split raw trong **`5_mapping_reviewed/splits/temporal_2015_2016_2019/`**, không lấy toàn bộ matched để tự chia lại.
 
 | Tệp trong thư mục split | Sử dụng |
 |---|---|

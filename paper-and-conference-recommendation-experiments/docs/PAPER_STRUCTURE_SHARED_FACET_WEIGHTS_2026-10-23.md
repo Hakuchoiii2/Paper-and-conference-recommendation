@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](README.md).
+
 # Cấu trúc paper: LLM facet extraction và downstream recommendation
 
 Ngày ghi nhận: 23/10/2026.
@@ -76,19 +78,19 @@ Không tối ưu một điểm tổng hợp tùy ý giữa F1, nDCG và chi phí
 
 | Mã | Câu hỏi | Thí nghiệm trả lời |
 |---|---|---|
-| RQ1 | Các LLM trích năm facet đúng, đủ và có evidence phù hợp đến đâu? | A |
+| RQ1 | Các LLM trích xuất năm khía cạnh khoa học từ tiêu đề và tóm tắt với độ chính xác và độ bao phủ như thế nào? | A |
 | RQ2 | Trên đầu vào facet cố định, chia facet và gán trọng số có giúp paper ranking hơn whole abstract không? | B |
 | RQ3 | Khi downstream cố định, thay extractor làm paper retrieval và conference ranking thay đổi thế nào? | Phép thử kết nối và nhánh conference |
-| RQ4 | Điểm extraction, kiểu lỗi và chi phí có giải thích được khác biệt downstream không? | Phân tích kết hợp |
+| RQ4 | Từ kết quả đã có, chất lượng trích xuất, kiểu lỗi và chi phí quan sát được liên hệ thế nào với hiệu quả xếp hạng? | Phân tích kết hợp |
 
 RQ2 giúp B có giá trị nghiên cứu riêng. RQ3–RQ4 kết nối A với B và tạo câu chuyện chung cho paper.
 
 Các phép kiểm tra tương ứng:
 
-- **RQ1:** cùng gold và quy tắc matching; so P/R/F1 từng facet, evidence support và tỷ lệ thất bại giữa các extractor.
+- **RQ1:** cùng gold và quy tắc matching; so Precision, Recall, F1 từng khía cạnh, Micro-F1 và Macro-F1. Evidence hỗ trợ kiểm tra nguồn trong phương pháp, chưa được chấm riêng.
 - **RQ2:** trên `F_ref`, so whole abstract → equal facet → weighted facet; xác định phần tăng/giảm do chia facet và do trọng số.
 - **RQ3:** dùng nguyên ranker và shared weights, so downstream giữa các extractor; kiểm tra thứ hạng extractor có giữ nguyên qua hai tác vụ không.
-- **RQ4:** đối chiếu thứ hạng extraction/downstream, phân tích lỗi trên subset giao nhau và chi phí. Các quan hệ quan sát được cần phân biệt với kết luận nhân quả; nếu sửa lỗi để đo tác động thì mô tả thành một intervention riêng.
+- **RQ4:** tổng hợp từ kết quả đã có, đối chiếu thứ hạng extraction/downstream, lỗi trên phần dữ liệu giao nhau và chi phí quan sát được. Các quan hệ quan sát được cần phân biệt với kết luận nhân quả; nếu sửa lỗi để đo tác động thì mô tả thành một intervention riêng.
 
 ### 3.5. Điều paper không đặt mục tiêu chứng minh
 
@@ -151,7 +153,7 @@ Giữ nội dung chỉ dẫn tương đương nhưng dùng chat template đúng 
 
 Gold extraction là tập người review độc lập; AI reference không được gọi là human gold. Có subset được hai người chấm, xử lý bất đồng và khóa guideline trước test.
 
-Đề xuất báo P/R/F1 theo facet, macro/micro, evidence support, tỷ lệ thêm thông tin không có nguồn, phát hiện missing, latency và token/cost khi đo được. Quy tắc matching concept/alias cần chốt trên dev; không để similarity của evidence thay thế việc kiểm tra đúng vai trò.
+Báo P/R/F1 theo facet và F1 macro/micro. RQ4 sử dụng các thống kê lỗi và thời gian chạy đã có. Quy tắc matching concept/alias cần chốt trên dev; không để similarity của evidence thay thế việc kiểm tra đúng vai trò.
 
 Không bắt buộc fine-tune mới. Nếu so base với fine-tuned model, coi đó là các extractor configurations và công bố nguồn huấn luyện, split và nguy cơ trùng dữ liệu.
 

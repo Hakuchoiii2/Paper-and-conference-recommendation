@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm B trước release reviewed_20261214.** Xem [tài liệu dùng cho báo cáo DS300](../../multifacet_v1/README.md).
+
 # Ranking Input Data Directory
 
 Thư mục này chứa 3 tệp dữ liệu đầu vào bắt buộc để thực hiện quy trình Ranking:

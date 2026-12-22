@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](README.md).
+
 # Bản chốt thực nghiệm A–E và phần bổ sung
 
 Đối chiếu ngày 2026-10-10 với code, configs, protocol 2.0 và tệp xuất hiện có. Đây là bản chốt đề xuất sau trao đổi, không xác nhận các model mới đã được tích hợp và không thay đổi contract đang chạy.

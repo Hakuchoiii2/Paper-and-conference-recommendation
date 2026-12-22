@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../../docs/README.md).
+
 # Pilot A — Kiểm tra extraction và resume
 
 [Generator A](../README.md) · [Đánh giá A](../../../scripts/exp_a/README.md)

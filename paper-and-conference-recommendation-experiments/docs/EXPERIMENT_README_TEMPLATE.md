@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](README.md).
+
 # Mẫu README theo từng tầng
 
 [Tổng quan dự án](../README.md) · [Protocol hiện hành](EXPERIMENT_PROTOCOL.md)

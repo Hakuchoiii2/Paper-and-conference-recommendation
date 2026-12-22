@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../../../docs/README.md).
+
 # Exp A v2 — training complete
 
 Verified 2026-10-19: Kaggle `htnkhi/exp-a-qwen-qlora-v2` is COMPLETE. Output settings/signature match the original version 1 release. Training completed 3 epochs / 177 steps on 467 train + 100 dev papers.

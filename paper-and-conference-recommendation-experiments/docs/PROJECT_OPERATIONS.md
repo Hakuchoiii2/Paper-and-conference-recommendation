@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](README.md).
+
 # Quản lý corpus và bàn giao dự án
 
 [Tổng quan](../README.md) · [Chỉ mục dữ liệu](../data/README.md) · [Protocol](EXPERIMENT_PROTOCOL.md)

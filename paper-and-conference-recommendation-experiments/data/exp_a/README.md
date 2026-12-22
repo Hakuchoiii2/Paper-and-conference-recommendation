@@ -8,7 +8,7 @@
 
 [Chỉ mục dữ liệu](../README.md) · [Scorer/evaluator A](../../scripts/exp_a/README.md) · [Pilot](samples/README.md)
 
-## Lịch sử pipeline và bàn giao nhóm
+## LEGACY · Lịch sử pipeline và bàn giao nhóm
 
 Các hướng dẫn bên dưới mô tả các lượt chạy cũ và baseline B–E. Phạm vi nghiên cứu hiện tại là A/B/conference; dùng `final/` cho bộ code/config đang bàn giao.
 

@@ -24,16 +24,17 @@ Kết quả trong results/conference_multifacet_v1/stage1/ gồm cv_<model>.json
 
 ## Giai đoạn 2
 
+Cả năm LLM đã đủ dữ liệu. Lệnh sau dùng lock mặc định của lần chạy GĐ1 bên trên. Nếu đổi thư mục, truyền cả `--lock` và `--output` như trong hướng dẫn.
+
 ```powershell
-python -m scripts.conference_recommendation.stage2.run --extractors Gemma9B Llama8B Qwen14B Qwen4B
 python -m scripts.conference_recommendation.stage2.run
 ```
 
-Lệnh đầu chỉ chạy bốn model đã đủ. Lệnh thứ hai yêu cầu đủ năm model. Dùng --lock để chỉ định lock.json ngoài thư mục mặc định và --output để đổi thư mục kết quả. Chương trình kiểm tra manifest và SHA-256, từ chối nguồn partial hoặc lock chạy thử. Hoàn tất Qwen8B và cập nhật data/shared_facets/manifest.json trước khi chạy đủ năm.
+Xem [kết quả run_001 và cách tra từng bảng](../../results/conference_multifacet_v1/run_001/README.md). Bảng 6.1 dùng bản cố định siêu tham số. File `summary.csv` từ GĐ1 lưu kết quả chọn theo CV.
 
 Với từng model, đọc papers_facets.jsonl cho cả Train và Test. Giữ nguyên cấu hình xếp hạng, không tuning lại. Lưu chỉ số và thứ hạng từng bài trong stage2/<model>.json. Nguồn Raw có thể thiếu evidence mà Validated Silver có. So sánh ảnh hưởng của extractor giữa các nguồn Raw với nhau.
 
-## Phiên bản cũ
+## LEGACY · Phiên bản cũ
 
 Toàn bộ 26 tệp cũ ở legacy/. Các đường dẫn trong báo cáo lịch sử có thể vẫn nhắc tới cấu trúc cũ. Gated, Facet-First, các thí nghiệm chẩn đoán và Query-side cũ không tham gia lựa chọn BO1–BO4 mới.
 

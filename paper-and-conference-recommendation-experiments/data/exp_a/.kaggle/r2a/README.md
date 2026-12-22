@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../final/README.md).
+
 # R2a pilot50 — 24/10/2026
 
 ## Results checked 25/10/2026

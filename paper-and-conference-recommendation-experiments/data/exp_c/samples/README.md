@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../../docs/README.md).
+
 # Pilot C — Kiểm tra profile và thời gian
 
 [Generator C](../README.md) · [Runner C](../../../scripts/exp_c/README.md)

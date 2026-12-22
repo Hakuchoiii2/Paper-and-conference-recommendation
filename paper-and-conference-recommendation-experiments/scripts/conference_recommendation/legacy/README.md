@@ -1,3 +1,5 @@
+> **LEGACY · Phiên bản trước split clean Validated Silver.** Xem [tài liệu dùng cho báo cáo DS300](../../../results/conference_multifacet_v1/run_001/README.md).
+
 # MODULE KHUYẾN NGHỊ HỘI NGHỊ KHOA HỌC DỰA TRÊN 5 FACETS (CONFERENCE RECOMMENDATION)
 
 Module độc lập chuyên trách bài toán **Khuyến nghị Hội nghị Khoa học (Conference Recommendation)** cho dự án DS300.

@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm B trước release reviewed_20261214.** Xem [tài liệu dùng cho báo cáo DS300](../data/exp_b/multifacet_v1/README.md).
+
 # Giao diện baseline và evaluator B–E
 
 [Chỉ mục script](README.md) · [Protocol](../docs/EXPERIMENT_PROTOCOL.md)

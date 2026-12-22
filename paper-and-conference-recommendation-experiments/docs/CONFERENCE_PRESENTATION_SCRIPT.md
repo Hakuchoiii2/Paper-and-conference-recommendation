@@ -1,3 +1,5 @@
+> **LEGACY · Phiên bản trước split clean Validated Silver.** Xem [tài liệu dùng cho báo cáo DS300](../results/conference_multifacet_v1/run_001/README.md).
+
 # KỊCH BẢN BÁO CÁO & PHÂN TÍCH KẾT QUẢ NHÁNH HỘI NGHỊ (THUẦN `5 FACETS`)
 
 > Tự động trích xuất số liệu thực đo từ `results/conference_recommendation_v2/*.json` theo luồng [CONFERENCE_MASTER_REPORT_BERT_SPECTER2.md](CONFERENCE_MASTER_REPORT_BERT_SPECTER2.md).

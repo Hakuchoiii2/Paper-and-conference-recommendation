@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../README.md).
+
 # Exp A v2 Training Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans for inline pipeline implementation; independent source annotation/review and cleanup use superpowers:dispatching-parallel-agents.

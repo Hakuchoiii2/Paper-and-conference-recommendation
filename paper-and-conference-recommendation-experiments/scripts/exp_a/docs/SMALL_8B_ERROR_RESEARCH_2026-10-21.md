@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../../data/exp_a/final/README.md).
+
 # Lỗi hiện tại và hướng giải quyết từ nghiên cứu mô hình 7–8B
 
 Ngày kiểm nguồn: **21/10/2026**. Phạm vi: trích xuất có cấu trúc từ văn bản khoa học, guideline/đơn vị nhãn, grounding và sửa lỗi trên model khoảng 7–8B. Đây là nghiên cứu có chọn lọc theo vấn đề dự án, không phải systematic review toàn bộ lĩnh vực.

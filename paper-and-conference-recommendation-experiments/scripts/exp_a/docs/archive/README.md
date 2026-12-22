@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../../../docs/README.md).
+
 # Tài liệu lịch sử
 
 Các báo cáo cũ được gom vào [một file ZIP](historical-2026-10-18.zip). Tên và cấu trúc thư mục gốc được giữ trong file nén; `CLEANUP_MANIFEST.json` lưu SHA-256 để kiểm tra và khôi phục.

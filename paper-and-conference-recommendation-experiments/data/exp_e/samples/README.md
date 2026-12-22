@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../../docs/README.md).
+
 # Pilot E — Kiểm tra rolling và decay
 
 [Generator E](../README.md) · [Runner E](../../../scripts/exp_e/README.md)

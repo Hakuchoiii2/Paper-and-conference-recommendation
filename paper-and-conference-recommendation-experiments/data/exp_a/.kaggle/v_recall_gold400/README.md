@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../final/README.md).
+
 # V-recall on accepted human gold400 — 26/10/2026
 
 User requested private Kaggle execution and scoring of the current V-recall on all400 human_gold papers. Kernel: htnkhi/exp-a-v-recall-human-gold400. Input dataset: htnkhi/exp-a-v-recall-human-gold400-inputs (private).

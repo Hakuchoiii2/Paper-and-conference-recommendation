@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../README.md).
+
 # Qwen4B / Qwen14B sequential Kaggle run
 
 User explicitly authorizes implementation and immediate private Kaggle submission. Run Qwen3-4B then Qwen3-14B like the existing fine-tuned comparison, using the same accepted gold400 split and public token-free model downloads. Preserve the user's Llama/Gemma cloud kernel with its manually entered token; do not pull or push its source.

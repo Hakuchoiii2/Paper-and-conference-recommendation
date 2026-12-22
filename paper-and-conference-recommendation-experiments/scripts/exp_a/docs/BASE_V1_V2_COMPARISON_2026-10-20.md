@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../../data/exp_a/final/README.md).
+
 # Base v1 và v2 — đối chiếu 100 bài, 20/10/2026
 
 ## Kết luận

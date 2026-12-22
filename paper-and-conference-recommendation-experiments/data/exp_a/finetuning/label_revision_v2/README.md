@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../../../docs/README.md).
+
 # Ưu tiên chất lượng nhãn — pilot 40 / quy tắc v2.2 candidate, 2026-10-18
 
 Đã thực hiện bước quy tắc và pilot 40 bài theo yêu cầu. Chưa mở rộng 667 bài

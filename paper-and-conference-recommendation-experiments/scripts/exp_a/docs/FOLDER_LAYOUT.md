@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../../data/exp_a/final/README.md).
+
 # Bố trí thư mục Exp A
 
 Quy ước chốt ngày 2026-10-18: test Exp A, gồm test mới, đặt trong

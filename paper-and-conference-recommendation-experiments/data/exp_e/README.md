@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../docs/README.md).
+
 # Dữ liệu E — Stable/drift và rolling holdout
 
 [Chỉ mục dữ liệu](../README.md) · [Scorer E](../../scripts/exp_e/README.md) · [Dữ liệu C](../exp_c/README.md)

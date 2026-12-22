@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../../data/exp_a/final/README.md).
+
 # Exp A — kết quả decoding probe v2, 2026-10-19
 
 **Quyết định: chưa đạt điều kiện chuẩn hóa diện rộng hoặc train v2.** Probe riêng tư `htnkhi/exp-a-v2-decoding-probe`, version 1 theo push report, đã COMPLETE. Đây là 12 **draft** của base/adapter **v1** × greedy/sampling × 3 bài, một seed; không phải adapter v2 đã train, không phải F1 hoặc benchmark tổng quát hóa.

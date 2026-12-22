@@ -4,7 +4,7 @@
 
 **Kết quả hiện tại (03/11/2026):** Qwen3-4B/8B/14B, Llama3.1-8B và Gemma2-9B đã hoàn tất QLoRA và đánh giá test60; [CSV metrics 5 LLM](../../data/exp_a/final/results/llm_experiment_metrics.csv). Cấu hình/checkpoint, giới hạn gold400 và hướng dẫn bộ final nằm trong [README final](../../data/exp_a/final/README.md).
 
-## Evaluator và các lượt thử lịch sử
+## LEGACY · Evaluator và các lượt thử lịch sử
 
 Các bảng điểm/pilot bên dưới là các mốc trước bộ final; không trộn với điểm test60 khi so sánh model.
 

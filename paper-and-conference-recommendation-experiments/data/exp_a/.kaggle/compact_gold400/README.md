@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../final/README.md).
+
 # Compact extraction and targeted patch — gold400
 
 User approved private Kaggle execution on 2026-10-27 after the completed V-recall investigation. Separate kernel `htnkhi/exp-a-compact-patch-human-gold400` reuses existing private inputs `htnkhi/exp-a-v-recall-human-gold400-inputs`. Only new code, prompt and aggregate baseline metadata are uploaded. The generated local input bundle is offline-preflight-only and must not be uploaded.

@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](README.md).
+
 # Verification — experiment protocol 2.0, 2026-10-09
 
 Current order: **A extraction → B retrieval → C profile inference → D session direction → E temporal adaptation**.

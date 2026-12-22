@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../../data/exp_a/final/README.md).
+
 # QLoRA v2 — kết quả paired test, 20/10/2026
 
 Kaggle `htnkhi/exp-a-qwen-qlora-v2-test`: API xác nhận COMPLETE. Summary output status complete, 100 bài, 2 arm, 200 generation calls/arm. Không chạy lại GPU hoặc thay nhãn.

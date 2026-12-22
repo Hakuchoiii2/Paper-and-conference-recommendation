@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../../data/exp_a/final/README.md).
+
 # Matrix v2: kết quả đã xác minh — 2026-10-16
 
 [Kernel version 2](https://www.kaggle.com/code/htnkhi/exp-a-qwen-facet-matrix) COMPLETE; đủ 50 bài/cấu hình, 200 kết quả. Runtime v2 ~63.8 phút; 4B được tái sử dụng.

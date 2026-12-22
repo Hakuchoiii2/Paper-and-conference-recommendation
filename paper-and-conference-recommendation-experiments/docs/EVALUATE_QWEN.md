@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](README.md).
+
 # Đánh giá cách Qwen trích năm facet
 
 400 bài gold có thể dùng để đối chiếu silver trên **chính 400 bài đó**, sau khi

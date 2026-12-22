@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../final/README.md).
+
 # V recall-first pilot50 — 26/10/2026
 
 Approved experiment: prioritize recall, with the existing ceiling of 3 logical calls x2048 output tokens. New private Kaggle kernel: `htnkhi/exp-a-v-recall-pilot50`.

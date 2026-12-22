@@ -1,3 +1,5 @@
+> **LEGACY · Phiên bản trước split clean Validated Silver.** Xem [tài liệu dùng cho báo cáo DS300](../conference_multifacet_v1/run_001/README.md).
+
 # BÁO CÁO TỔNG HỢP THỰC NGHIỆM EXP A, EXP B & NHÁNH KHUYẾN NGHỊ HỘI NGHỊ CHUẨN IEEE (BERT 768d + KHÓA TRỌNG SỐ EXP B)
 
 > **Dự án NCKH DS300:** *From Facet Extraction to Scientific Recommendation: Evaluating LLM Extractors for Paper Retrieval and Conference Ranking*  

@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm B trước release reviewed_20261214.** Xem [tài liệu dùng cho báo cáo DS300](../../data/exp_b/multifacet_v1/README.md).
+
 # Exp B — Xếp hạng ứng viên theo bài mốc
 
 [Chỉ mục script](../README.md) · [Generator B](../../data/exp_b/README.md) · [Giao diện chung](../BASELINE_GUIDE.md)

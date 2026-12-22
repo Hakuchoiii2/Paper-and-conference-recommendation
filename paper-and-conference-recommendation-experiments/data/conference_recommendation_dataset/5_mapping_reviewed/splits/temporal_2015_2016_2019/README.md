@@ -1,3 +1,5 @@
+> **LEGACY · Phiên bản trước split clean Validated Silver.** Xem [tài liệu dùng cho báo cáo DS300](../../../../../results/conference_multifacet_v1/run_001/README.md).
+
 # Tập train/test hội nghị — chia theo năm raw của bản 5
 
 Đầu vào là mapping đã review toàn bộ nhóm matched của bản 4, được chốt tại bản 5. Phương pháp và giới hạn: ../../METHOD_REVIEW_V5.md. Nhãn có chứng cứ nguồn và AI review; không phải human gold hoặc bảo đảm độ chính xác tuyệt đối.

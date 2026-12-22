@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../docs/README.md).
+
 # Dữ liệu D — Phiên intent và cặp quan sát
 
 [Chỉ mục dữ liệu](../README.md) · [Scorer D](../../scripts/exp_d/README.md) · [Dữ liệu C](../exp_c/README.md)

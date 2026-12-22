@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../../../docs/README.md).
+
 # So sánh policy trên adapter QLoRA v1
 
 2026-10-18 10:07 Asia/Bangkok: Kaggle xác nhận **RUNNING**, kernel version 1,

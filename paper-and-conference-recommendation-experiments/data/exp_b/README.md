@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm B trước release reviewed_20261214.** Xem [tài liệu dùng cho báo cáo DS300](multifacet_v1/README.md).
+
 # Dữ liệu B — Bài mốc × 100 ứng viên
 
 [Chỉ mục dữ liệu](../README.md) · [Scorer B](../../scripts/exp_b/README.md) · [Protocol](../../docs/EXPERIMENT_PROTOCOL.md)

@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](README.md).
+
 # Dataset specification — current version 2.0
 
 The current specification is [EXPERIMENT_PROTOCOL.md](EXPERIMENT_PROTOCOL.md).

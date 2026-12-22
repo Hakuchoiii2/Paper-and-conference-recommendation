@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../docs/README.md).
+
 # Exp E — Cập nhật profile theo thời gian
 
 [Chỉ mục script](../README.md) · [Generator E](../../data/exp_e/README.md) · [Profile C](../exp_c/README.md) · [Giao diện chung](../BASELINE_GUIDE.md)

@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../README.md).
+
 # Consolidate Exp A final layout
 
 User authorized moving all active experiment code into data/exp_a/final, with separate Qwen8B and gemma-llama orchestrators and shared prompt/policy/config outside those two directories.

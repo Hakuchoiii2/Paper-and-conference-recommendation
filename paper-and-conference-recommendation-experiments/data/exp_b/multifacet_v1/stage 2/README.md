@@ -1,22 +1,11 @@
 # Exp B · Stage 2
 
-Chạy PowerShell từ thư mục `paper-and-conference-recommendation-experiments`.
-Xem [môi trường ranking](../README.md) để cài thư viện tương ứng với encoder.
+Dùng [lệnh chạy hai giai đoạn](../README.md) để tạo lock mới. Nếu đã có các lock của lần chạy gốc trên máy, kiểm tra từ thư mục experiments bằng PowerShell. Các lock cũ nằm ngoài Git.
 
 ```powershell
 $stage = "data/exp_b/multifacet_v1/stage 2"
-python "$stage/run.py" --check-only
-python "$stage/run.py"
-```
-
-Mặc định chạy Sentence-BERT cho Gemma9B, Llama8B, Qwen14B, Qwen4B và Qwen8B.
-Lệnh kiểm tra chỉ đọc dữ liệu và cấu hình, không tải encoder. Có thể chạy riêng từng nguồn
-hoặc thêm Silver để đối chiếu với Stage 1.
-
-```powershell
-python "$stage/run.py" --model tfidf --extractors silver Gemma9B Llama8B Qwen14B Qwen4B Qwen8B
-python "$stage/run.py" --model specter2 --extractors Gemma9B --batch-size 8
-python "$stage/test_stage2.py" -v
+python "$stage/run.py" --model sentence-bert --check-only
+python "$stage/run.py" --model sentence-bert --output "results/exp_b/stage2_$(Get-Date -Format yyyyMMdd_HHmmss)"
 ```
 
 ## Quy trình
@@ -30,4 +19,3 @@ python "$stage/test_stage2.py" -v
 
 Mặc định ghi vào `multifacet_v1/results/stage2/<model>/`. Dùng `--output <thư_mục_mới>` khi chạy lại để tránh ghi đè.
 Mỗi nguồn có một tệp JSON chứa cấu hình, mã băm và điểm, một tệp JSONL chứa xếp hạng đầy đủ và chỉ số từng truy vấn. `summary.csv` tổng hợp nDCG@10 cho các nguồn đã chạy xong.
-

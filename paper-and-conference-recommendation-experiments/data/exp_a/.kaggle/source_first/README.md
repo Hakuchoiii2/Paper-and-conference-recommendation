@@ -1,3 +1,5 @@
+> **LEGACY · Thử nghiệm và khảo sát trước bộ final.** Xem [giao thức và kết quả Exp A](../../final/README.md).
+
 # V vs Source-first pilot50 — 25/10/2026
 
 Private inference-only experiment authorized by the user: `htnkhi/exp-a-v-vs-source-first-pilot50`.

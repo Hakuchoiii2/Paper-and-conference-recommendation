@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](../../../docs/README.md).
+
 # Exp A QLoRA
 
 Qwen3-8B adapter training on private Kaggle, followed by fresh base/adapter

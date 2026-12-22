@@ -1,3 +1,5 @@
+> **LEGACY · Tài liệu phiên bản cũ.** Xem [tài liệu dùng cho báo cáo DS300](README.md).
+
 # Giao thức thực nghiệm A–E — phiên bản 2.0, 2026-10-09
 
 Thứ tự mới: **A trích facet → B truy xuất → C suy profile → D suy direction theo phiên → E thích ứng thời gian**.

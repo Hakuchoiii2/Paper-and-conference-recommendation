@@ -1,3 +1,13 @@
+# Tái lập báo cáo DS300
+
+Chạy PowerShell từ `paper-and-conference-recommendation-experiments`. Có thể đọc các bảng mà không cần tải mô hình.
+
+1. **Exp A.** Xem [kết quả năm LLM](../data/exp_a/final/results/llm_experiment_metrics.csv). Để sinh lại dữ liệu, chuẩn bị adapter riêng theo [bộ final](../data/exp_a/final/README.md), sau đó chạy `python -B data/exp_a/final/generate.py --check`. Entrypoint này mặc định dùng Qwen8B. [Nguồn cho Stage 1 và 2](../data/shared_facets/README.md) đã có sẵn.
+2. **Exp B.** Chuẩn bị ba tệp release ngoài Git và chạy [kiểm tra đầu vào, Stage 1, Stage 2](../data/exp_b/multifacet_v1/README.md). Kết quả kiểm tra phải có 50 bài mốc và 287 truy vấn. Có thể tạo lại các lock từ Dev.
+3. **Hội nghị.** [Chạy thử TF-IDF rồi chạy đủ ba encoder](CONFERENCE_GUIDE.md). Nhánh này đọc trực tiếp split clean và các nguồn dùng chung. [Bảng chương 6](../results/conference_multifacet_v1/run_001/README.md) đã có trong repo. Giữ nguyên run_001 khi chạy lại.
+
+## LEGACY · Các lệnh A–E trước đây
+
 # Chạy generator và thực nghiệm A–E — contract 2.0
 
 Thứ tự mới: A trích facet, B truy xuất, C suy profile, D suy hướng theo phiên, E temporal.
