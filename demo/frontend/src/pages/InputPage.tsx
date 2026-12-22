@@ -35,6 +35,7 @@ export function InputPage() {
     runtime,
     triggerLoadModel,
     setDrawerOpen,
+    trackAnalysisJob,
   } = useSystem();
 
   const navState =
@@ -282,6 +283,16 @@ export function InputPage() {
         source: runMode,
         created_at: new Date().toISOString(),
       });
+      if (res.status !== 'completed' && res.job_id) {
+        trackAnalysisJob({
+          job_id: res.job_id,
+          analysis_id: res.analysis_id,
+          title: title.trim(),
+          model_key: selectedModel || 'Qwen3-4B',
+          from: 'analyze',
+          source: 'manuscript',
+        });
+      }
       navigate(
         `/analyses/${encodeURIComponent(res.analysis_id)}?job_id=${encodeURIComponent(res.job_id)}`
       );

@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import threading
 import time
 import uuid
 from collections import Counter, defaultdict
@@ -14,7 +15,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from model_runner import MODEL_REGISTRY, ModelRunnerManager
+from model_runner import HF_IMPORT_LOCK, MODEL_REGISTRY, ModelRunnerManager
 from schemas import (
     AnalysisDetail,
     AnalysisProvenance,
@@ -344,6 +345,7 @@ class DemoBackendService:
         self.dense_conf_train_mask: Dict[str, Dict[str, np.ndarray]] = {}
         self.dense_conf_centroids: Dict[str, Dict[str, np.ndarray]] = {}
         self._dense_models: Dict[str, object] = {}
+        self._dense_model_lock = threading.Lock()
 
         # Backward-compatible aliases pointing to sbert-mpnet matrices (used by explore_engine)
         self.corpus_dense: Dict[str, np.ndarray] = {}
@@ -363,9 +365,16 @@ class DemoBackendService:
         emb_key = normalize_embedding_model(emb_key)
         if emb_key == "tfidf":
             emb_key = "sbert-mpnet"
-        if emb_key not in self._dense_models:
-            import torch
-            from sentence_transformers import SentenceTransformer, models as st_models
+        if emb_key in self._dense_models:
+            return self._dense_models[emb_key]
+
+        with self._dense_model_lock:
+            if emb_key in self._dense_models:
+                return self._dense_models[emb_key]
+
+            with HF_IMPORT_LOCK:
+                import torch
+                from sentence_transformers import SentenceTransformer, models as st_models
 
             if emb_key == "specter2":
                 model_path = self._cfg_path("SPECTER2_MODEL_PATH", "../_local/models/specter2_base")
@@ -1990,15 +1999,15 @@ class DemoBackendService:
         sm_tau = CONF_SPECTER_SOFTMAX_TAU if is_specter else CONF_SOFTMAX_TAU
         ff_m = CONF_SPECTER_FACET_FIRST_TOP_M if is_specter else CONF_FACET_FIRST_TOP_M
         disclaimers = {
-            "fulltext_softmax": f"Full-text Temp-Softmax (Top-{sm_k} láng giềng toàn văn, τ={sm_tau} trên 602 bài Train 1982–2015 · chuẩn 5-Fold CV). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
-            "fulltext_prior_norm": f"Full-text Prior-Norm (Top-{CONF_PRIOR_NORM_K}, τ={CONF_PRIOR_NORM_TAU}, α={CONF_PRIOR_NORM_ALPHA} — chia mật độ hội nghị giúp cứu nhóm hội nghị Tail & tăng Macro-Hit@3). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
+            "fulltext_softmax": f"Full-text Temp-Softmax (Top-{sm_k} láng giềng toàn văn, τ={sm_tau} trên 602 bài lịch sử 1982–2015). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
+            "fulltext_prior_norm": f"Full-text Prior-Norm (Top-{CONF_PRIOR_NORM_K}, τ={CONF_PRIOR_NORM_TAU}, α={CONF_PRIOR_NORM_ALPHA} — chia mật độ hội nghị giúp cân bằng nhóm hội nghị ít bài). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
             "paper_first_equal": (
-                f"Paper-First Equal-weight (0.20×5 + Dynamic Renorm · {'Sum-kNN k=25' if is_specter else 'Temp-Softmax k=25, τ=0.20'} trên 602 bài Train — chuẩn Slide 3). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài."
+                f"Paper-First Equal-weight (0.20×5 + Dynamic Renorm · {'Sum-kNN k=25' if is_specter else 'Temp-Softmax k=25, τ=0.20'} trên 602 bài lịch sử). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài."
             ),
-            "paper_first_knn": "Paper-First Sum-kNN (Top-25 bài giống nhất theo 5-Facet với trọng số khóa Exp B 0.40/0.20/0.20/0.10/0.10 + Dynamic Renormalization từ 602 bài Train). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
-            "facet_first_top_m": f"Facet-First Top-m (m={ff_m} bài gần nhất/hội nghị theo từng facet, trọng số khóa Exp B 0.40/0.20/0.20/0.10/0.10 + Dynamic Renormalization từ 602 bài Train). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
-            "facet_first_venue_aligned": f"Facet-First Top-m Venue-Aligned (m={ff_m} bài gần nhất/hội nghị theo từng facet, trọng số 0.20×5 — vượt trội Full-text ở vùng nhập nhằng nội ngành Intra-Discipline). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
-            "adaptive_fusion": f"[Tham chiếu lai] Coverage-Aware Adaptive Fusion (β=0.3 kết hợp Full-text Temp-Softmax + Facet-First Top-{ff_m} theo độ phủ facet). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
+            "paper_first_knn": "Paper-First Sum-kNN (Top-25 bài giống nhất theo 5-Facet với trọng số 0.40/0.20/0.20/0.10/0.10 + Dynamic Renormalization từ 602 bài lịch sử). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
+            "facet_first_top_m": f"Facet-First Top-m (m={ff_m} bài gần nhất/hội nghị theo từng facet, trọng số 0.40/0.20/0.20/0.10/0.10 + Dynamic Renormalization từ 602 bài lịch sử). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
+            "facet_first_venue_aligned": f"Facet-First Top-m Venue-Aligned (m={ff_m} bài gần nhất/hội nghị theo từng facet, trọng số đều 0.20×5). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
+            "adaptive_fusion": f"Coverage-Aware Adaptive Fusion (β=0.3 kết hợp Full-text Temp-Softmax + Facet-First Top-{ff_m} theo độ phủ facet). Điểm biểu diễn mức phù hợp nội dung, không phải xác suất nhận bài.",
         }
         return ConferenceRankingResponse(
             analysis_id=analysis_id,
@@ -2160,22 +2169,22 @@ class DemoBackendService:
         sm_tau = CONF_SPECTER_SOFTMAX_TAU if is_specter else CONF_SOFTMAX_TAU
         ff_m = CONF_SPECTER_FACET_FIRST_TOP_M if is_specter else CONF_FACET_FIRST_TOP_M
         formula_map = {
-            "fulltext_softmax": f"Full-text Temp-Softmax: So sánh trực tiếp Title + Abstract với 602 bài Train (1982–2015), lấy Top-{sm_k} láng giềng bỏ phiếu softmax (τ = {sm_tau}).",
-            "fulltext_prior_norm": f"Full-text Prior-Norm: Lấy Top-{CONF_PRIOR_NORM_K} láng giềng toàn văn (τ = {CONF_PRIOR_NORM_TAU}) rồi chia cho mật độ bài lịch sử của từng hội nghị (N_v^{CONF_PRIOR_NORM_ALPHA}) để cứu nhóm hội nghị Tail.",
+            "fulltext_softmax": f"Full-text Temp-Softmax: So sánh trực tiếp Title + Abstract với 602 bài lịch sử (1982–2015), lấy Top-{sm_k} láng giềng bỏ phiếu softmax (τ = {sm_tau}).",
+            "fulltext_prior_norm": f"Full-text Prior-Norm: Lấy Top-{CONF_PRIOR_NORM_K} láng giềng toàn văn (τ = {CONF_PRIOR_NORM_TAU}) rồi chia cho mật độ bài lịch sử của từng hội nghị (N_v^{CONF_PRIOR_NORM_ALPHA}) để cân bằng các hội nghị ít bài.",
             "paper_first_equal": f"Paper-First Equal-weight (0.20 × 5 + Dynamic Renormalization): Chấm điểm cặp bài báo theo trọng số đều 5 facets rồi tổng hợp {'Sum-kNN (k=25)' if is_specter else 'Temp-Softmax (k=25, τ=0.20)'} theo hội nghị.",
-            "paper_first_knn": "Paper-First Sum-kNN (k = 25): Chấm điểm cặp bài báo trên 5 facets (trọng số khóa Exp B: Problem 0.40, Task 0.20, Method 0.20, Dataset 0.10, Contribution 0.10, tái chuẩn hóa mẫu số động) rồi cộng điểm Top-25 bài giống nhất theo hội nghị.",
-            "facet_first_top_m": f"Facet-First Top-m (m = {ff_m}): Với từng facet, lấy trung bình Top-{ff_m} bài Train giống nhất thuộc hội nghị, tổng hợp theo trọng số khóa Exp B (Problem 0.40, Task 0.20, Method 0.20, Dataset 0.10, Contribution 0.10) + Dynamic Renormalization.",
-            "facet_first_venue_aligned": f"Facet-First Top-m Venue-Aligned (m = {ff_m}): Với từng facet, lấy trung bình Top-{ff_m} bài Train giống nhất thuộc hội nghị, tổng hợp theo trọng số tối ưu 5-Fold CV (0.20 × 5 — thắng Full-text +6,79 điểm % trên SPECTER2 ở vùng Intra-Discipline).",
-            "adaptive_fusion": f"[Tham chiếu lai] Coverage-Aware Adaptive Fusion (β = 0.3): Dung hợp z-score giữa Full-text Temp-Softmax (k = {sm_k}, τ = {sm_tau}) và Facet-First Top-{ff_m} theo độ phủ facet g(q) của bản thảo.",
+            "paper_first_knn": "Paper-First Sum-kNN (k = 25): Chấm điểm cặp bài báo trên 5 facets (trọng số: Problem 0.40, Task 0.20, Method 0.20, Dataset 0.10, Contribution 0.10, tái chuẩn hóa mẫu số động) rồi cộng điểm Top-25 bài giống nhất theo hội nghị.",
+            "facet_first_top_m": f"Facet-First Top-m (m = {ff_m}): Với từng facet, lấy trung bình Top-{ff_m} bài lịch sử giống nhất thuộc hội nghị, tổng hợp theo trọng số (Problem 0.40, Task 0.20, Method 0.20, Dataset 0.10, Contribution 0.10) + Dynamic Renormalization.",
+            "facet_first_venue_aligned": f"Facet-First Top-m Venue-Aligned (m = {ff_m}): Với từng facet, lấy trung bình Top-{ff_m} bài lịch sử giống nhất thuộc hội nghị, tổng hợp theo trọng số đều (0.20 × 5).",
+            "adaptive_fusion": f"Coverage-Aware Adaptive Fusion (β = 0.3): Dung hợp z-score giữa Full-text Temp-Softmax (k = {sm_k}, τ = {sm_tau}) và Facet-First Top-{ff_m} theo độ phủ facet g(q) của bản thảo.",
         }
         method_label_map = {
             "fulltext_softmax": "Full-text Temp-Softmax",
-            "fulltext_prior_norm": "Full-text Prior-Norm (Cứu nhóm Tail)",
+            "fulltext_prior_norm": "Full-text Prior-Norm",
             "paper_first_equal": "Paper-First Equal-weight (0.20 × 5)",
-            "paper_first_knn": "Paper-First Sum-kNN (Locked Exp B)",
-            "facet_first_top_m": "Facet-First Top-m (Locked Exp B)",
+            "paper_first_knn": "Paper-First Sum-kNN (Có trọng số)",
+            "facet_first_top_m": "Facet-First Top-m (Có trọng số)",
             "facet_first_venue_aligned": "Facet-First Top-m (Venue-Aligned)",
-            "adaptive_fusion": "Coverage-Aware Adaptive Fusion [Tham chiếu lai]",
+            "adaptive_fusion": "Coverage-Aware Adaptive Fusion",
         }
         return ConferenceExplanationResponse(
             analysis_id=analysis_id,

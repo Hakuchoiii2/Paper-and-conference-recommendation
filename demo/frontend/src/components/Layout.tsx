@@ -5,6 +5,7 @@ import {
   Compass,
   FileSearch,
   GitCompare,
+  Loader2,
   Settings2,
   UserCheck,
 } from 'lucide-react';
@@ -15,9 +16,13 @@ import { getExploreUserId, PROFILE_UPDATED_EVENT } from '../utils/userSession';
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
-  const { apiClient: api, setDrawerOpen } = useSystem();
+  const { apiClient: api, setDrawerOpen, backgroundAnalyses } = useSystem();
   const [profileOpen, setProfileOpen] = useState(false);
   const [profileCount, setProfileCount] = useState<number>(0);
+
+  const activeBgCount = backgroundAnalyses.filter(
+    (j) => j.status === 'queued' || j.status === 'running'
+  ).length;
 
   const searchParams = new URLSearchParams(location.search);
   const fromExplore =
@@ -113,14 +118,30 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setProfileOpen(true)}
-              className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-blue-200 bg-blue-50/80 px-3 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition"
-              title="Hồ sơ đọc & Lịch sử phân tích"
+              className="relative inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-blue-200 bg-blue-50/80 px-3 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition"
+              title={
+                activeBgCount > 0
+                  ? `Đang phân tích ngầm ${activeBgCount} bài báo — bấm để theo dõi`
+                  : 'Hồ sơ đọc & Lịch sử phân tích'
+              }
             >
-              <UserCheck className="h-4 w-4 shrink-0" />
-              <span className="hidden sm:inline">Hồ sơ</span>
+              {activeBgCount > 0 ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-blue-600" />
+              ) : (
+                <UserCheck className="h-4 w-4 shrink-0" />
+              )}
+              <span className="hidden sm:inline">
+                {activeBgCount > 0 ? 'Đang phân tích' : 'Hồ sơ'}
+              </span>
               <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
                 {profileCount}
               </span>
+              {activeBgCount > 0 && (
+                <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500" />
+                </span>
+              )}
             </button>
 
             <button

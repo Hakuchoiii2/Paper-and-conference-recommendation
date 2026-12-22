@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertTriangle, BookMarked, Trash2, UserCheck, X } from 'lucide-react';
-import { useSystem } from '../context/SystemContext';
+import {
+  AlertCircle,
+  AlertTriangle,
+  BookMarked,
+  CheckCircle2,
+  Loader2,
+  Trash2,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import { useSystem, type BackgroundAnalysisJob } from '../context/SystemContext';
 import type { ExploreProfileItem, ExploreProfileResponse } from '../types/api';
 import { clearAnalysisHistory, removeAnalysisHistoryItem } from '../utils/history';
 import {
@@ -58,7 +67,7 @@ type ConfirmDeleteState =
 
 export function ProfileDrawer({ open, onClose }: ProfileDrawerProps) {
   const navigate = useNavigate();
-  const { apiClient: api } = useSystem();
+  const { apiClient: api, backgroundAnalyses, dismissBackgroundAnalysis } = useSystem();
   const [profile, setProfile] = useState<ExploreProfileResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -109,6 +118,28 @@ export function ProfileDrawer({ open, onClose }: ProfileDrawerProps) {
   if (!open) return null;
 
   const items = profile?.items || [];
+  const savedAnalysisIds = new Set(
+    items.map((it) => it.analysis_id).filter((id): id is string => Boolean(id))
+  );
+  // Hiển thị các tác vụ đang chạy / lỗi, hoặc vừa hoàn tất mà chưa nằm trong danh sách hồ sơ đã lưu
+  const visibleBgJobs = backgroundAnalyses.filter(
+    (job) =>
+      job.status === 'queued' ||
+      job.status === 'running' ||
+      job.status === 'failed' ||
+      !savedAnalysisIds.has(job.analysis_id)
+  );
+
+  const handleOpenBgJob = (job: BackgroundAnalysisJob) => {
+    onClose();
+    const params = new URLSearchParams();
+    if (job.from === 'explore') params.set('from', 'explore');
+    if (job.status === 'queued' || job.status === 'running') {
+      params.set('job_id', job.job_id);
+    }
+    const qs = params.toString();
+    navigate(`/analyses/${encodeURIComponent(job.analysis_id)}${qs ? `?${qs}` : ''}`);
+  };
 
   const handleConfirmDelete = async () => {
     if (!confirmDelete) return;
@@ -182,11 +213,87 @@ export function ProfileDrawer({ open, onClose }: ProfileDrawerProps) {
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-5 space-y-3">
+          {/* Background running / recently finished analyses */}
+          {visibleBgJobs.length > 0 && (
+            <div className="space-y-2 pb-2 border-b border-slate-200">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Tiến trình phân tích ({visibleBgJobs.length})
+              </div>
+              {visibleBgJobs.map((job) => {
+                const isRunning = job.status === 'queued' || job.status === 'running';
+                const isFailed = job.status === 'failed';
+                return (
+                  <div
+                    key={job.job_id}
+                    onClick={() => {
+                      if (!isFailed) handleOpenBgJob(job);
+                    }}
+                    className={`rounded-xl border p-3.5 transition space-y-1.5 ${
+                      isRunning
+                        ? 'cursor-pointer border-blue-200 bg-blue-50/70 hover:border-blue-400'
+                        : isFailed
+                          ? 'border-rose-200 bg-rose-50/70'
+                          : 'cursor-pointer border-emerald-200 bg-emerald-50/70 hover:border-emerald-400'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2 min-w-0">
+                        {isRunning ? (
+                          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-blue-600 mt-0.5" />
+                        ) : isFailed ? (
+                          <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+                        ) : (
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
+                        )}
+                        <h3 className="text-xs font-semibold text-slate-900 line-clamp-2 leading-snug">
+                          {job.title}
+                        </h3>
+                      </div>
+                      {!isRunning && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            dismissBackgroundAnalysis(job.job_id);
+                          }}
+                          title="Ẩn thông báo này"
+                          className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-white/80 hover:text-slate-600"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pl-6 text-[11px]">
+                      <span
+                        className={
+                          isRunning
+                            ? 'text-blue-700 font-medium'
+                            : isFailed
+                              ? 'text-rose-700'
+                              : 'text-emerald-700 font-medium'
+                        }
+                      >
+                        {isRunning
+                          ? job.stage_label || 'Đang phân tích trên GPU...'
+                          : isFailed
+                            ? job.error_message || job.stage_label
+                            : 'Hoàn tất — Bấm để xem kết quả 5-Facet'}
+                      </span>
+                      <span className="shrink-0 rounded border border-slate-200 bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                        {job.model_key}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           {loading && !profile ? (
             <div className="flex items-center justify-center h-48 text-xs text-slate-400">
               Đang tải hồ sơ đọc...
             </div>
-          ) : items.length === 0 ? (
+          ) : items.length === 0 && visibleBgJobs.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-48 text-center text-slate-400 text-xs space-y-2">
               <BookMarked className="h-8 w-8 text-slate-300 stroke-1" />
               <p>Chưa có bài báo nào trong hồ sơ đọc.</p>

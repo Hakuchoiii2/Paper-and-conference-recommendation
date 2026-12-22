@@ -35,6 +35,7 @@ export function ExplorePaperDetailPage() {
     exploreConfMethod,
     setExploreConfMethod,
     runtime,
+    trackAnalysisJob,
   } = useSystem();
   const userId = getExploreUserId();
 
@@ -70,6 +71,14 @@ export function ExplorePaperDetailPage() {
       const params = new URLSearchParams({ from: 'explore' });
       if (resp.status !== 'completed' && resp.job_id) {
         params.set('job_id', resp.job_id);
+        trackAnalysisJob({
+          job_id: resp.job_id,
+          analysis_id: resp.analysis_id,
+          title: targetPaper.title,
+          model_key: activeModel,
+          from: 'explore',
+          source: targetPaper.source === 'openalex' ? 'explore_openalex' : 'explore_kb',
+        });
       }
       navigate(`/analyses/${encodeURIComponent(resp.analysis_id)}?${params.toString()}`, {
         replace: replaceNav,

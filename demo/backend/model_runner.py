@@ -26,6 +26,11 @@ from schemas import EvidenceSpan, FacetConcept, FacetKey, FacetOutput
 
 logger = logging.getLogger("demo.model_runner")
 
+# Khóa đồng bộ dùng chung khi import transformers / sentence_transformers / peft
+# Tránh race condition trên transformers 5.x (_LazyModule) khi thread warmup sbert-mpnet
+# và thread load_model cùng import transformers ngay lúc server vừa khởi động.
+HF_IMPORT_LOCK = threading.Lock()
+
 FACETS: List[FacetKey] = ["problem", "task", "method", "dataset", "contribution"]
 
 
@@ -476,10 +481,11 @@ class ModelRunnerManager:
                     return
                 self._loading_gpus[gpu_id] = model_key
 
-            import inspect
-            import torch
-            from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
-            from peft import LoraConfig, PeftModel
+            with HF_IMPORT_LOCK:
+                import inspect
+                import torch
+                from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+                from peft import LoraConfig, PeftModel
 
             num_gpus = torch.cuda.device_count() if (self.device == "cuda" and torch.cuda.is_available()) else 0
             if num_gpus > 0:
@@ -586,8 +592,13 @@ class ModelRunnerManager:
             )
 
         except ImportError as exc:
-            logger.warning(f"Chưa cài đặt đủ thư viện deep learning ({exc}). Chuyển sang fallback heuristic.")
-            self.loaded_model_key = model_key
+            err_msg = (
+                f"Thiếu hoặc lỗi import thư viện deep learning khi nạp {model_key}: {exc}. "
+                "Kiểm tra cài đặt transformers/peft/bitsandbytes hoặc đặt ENABLE_REAL_LLM=false trong demo/.env."
+            )
+            logger.error(err_msg)
+            print(f"❌ [IMPORT ERROR] {err_msg}", flush=True)
+            raise RuntimeError(err_msg) from None
         except Exception as exc:
             err_msg = str(exc)
             logger.error(f"Lỗi khi nạp model {model_key}: {err_msg}")
