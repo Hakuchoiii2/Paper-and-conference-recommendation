@@ -635,8 +635,8 @@ export function ExplorePage() {
 
       {/* 2. Personalized Feed ("Gợi ý dành riêng cho bạn") */}
       <section ref={feedSectionRef} className="space-y-4 scroll-mt-20">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div>
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+          <div className="min-w-0 flex-1">
             <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
               <BookOpen className="h-5 w-5 text-blue-600" />
               {feed?.mode === 'personalized'
@@ -645,13 +645,18 @@ export function ExplorePage() {
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
               {feed ? (
-                <>
-                  Đang xếp hạng trên kho chuẩn hóa{' '}
-                  <strong>{feed.corpus_size.toLocaleString()} bài báo</strong> (5-facet)
-                  {feed.mode === 'personalized'
-                    ? ` dựa trên ${feed.profile_size} bài bạn đã đọc • ${feed.latency_ms} ms.`
-                    : ' — Hãy tìm kiếm hoặc bấm vào 1 bài bên dưới để kích hoạt hồ sơ 5-facet.'}
-                </>
+                feed.mode === 'personalized' ? (
+                  <>
+                    Đang xếp hạng trên kho chuẩn hóa{' '}
+                    <strong>{feed.corpus_size.toLocaleString()} bài báo</strong> (5-facet) dựa trên{' '}
+                    {feed.profile_size} bài bạn đã đọc • {feed.latency_ms} ms.
+                  </>
+                ) : (
+                  <>
+                    Đang hiển thị bài báo khởi đầu (đa dạng hội nghị, đầy đủ thông tin 5 khía cạnh & mới nhất) từ kho chuẩn hóa{' '}
+                    <strong>{feed.corpus_size.toLocaleString()} bài báo</strong> — Hãy tìm kiếm hoặc bấm vào 1 bài bên dưới để kích hoạt gợi ý cá nhân hóa.
+                  </>
+                )
               ) : feedError ? (
                 <span className="text-red-600">{feedError}</span>
               ) : (
@@ -661,7 +666,7 @@ export function ExplorePage() {
           </div>
 
           {/* Live Encoder & Paper Method Switchers (2 clean controls on 1 row) */}
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
             <div className="flex flex-col gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
                 Mô hình Embedding
@@ -725,6 +730,7 @@ export function ExplorePage() {
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
               {(feed?.items || []).map((rec: ExploreRecommendationItem) => {
                 const venueLabel = cleanVenue(rec.venue);
+                const isPersonalized = feed?.mode === 'personalized';
                 return (
                   <div
                     key={rec.paper_id}
@@ -756,7 +762,7 @@ export function ExplorePage() {
                       </p>
                     </div>
 
-                    {rec.supporting_facets.length > 0 && (
+                    {isPersonalized && rec.supporting_facets.length > 0 && (
                       <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
                         <span className="text-[10px] font-medium text-slate-400">
                           Liên quan về:

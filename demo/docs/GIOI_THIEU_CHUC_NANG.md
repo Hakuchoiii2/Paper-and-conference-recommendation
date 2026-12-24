@@ -20,7 +20,11 @@ Trang chủ tích hợp tìm kiếm học thuật đa nguồn và bảng tin g�
 - Hỗ trợ chọn model hoặc chế độ tự động dự phòng qua nhiều provider (`Gemini`, `AWS Bedrock Claude Haiku 4.5 / DeepSeek`, `Tắt AI`).
 
 ### Feed "Gợi ý dành riêng cho bạn"
-- Tự động tổng hợp vector trung bình 5-Facet từ các bài báo trong **Hồ sơ & Lịch sử** của người dùng để xếp hạng gợi ý trên kho 4,210 bài.
+- **Chế độ Cold-Start (khi người dùng chưa có bài báo nào trong hồ sơ):** tự động áp dụng chiến lược sắp xếp khởi đầu có thể giải thích gồm 3 tiêu chí (tính sẵn lúc khởi động, độ trễ 0ms):
+  1. **Độ đầy đủ khía cạnh (Facet Completeness):** ưu tiên các bài có đủ `5/5` facet để ngay khi người dùng chọn bài đầu tiên, cả 5 chiều vector hồ sơ đều được kích hoạt.
+  2. **Đa dạng hội nghị & chủ đề (Venue Diversity — Round-Robin):** xếp xen kẽ các bài từ nhiều hội nghị khoa học thực tế khác nhau (NLP, CV, ML, IR, Data Mining, HCI, Speech...) để tối đa hóa khả năng khám phá sở thích ngay trên trang đầu.
+  3. **Tính mới (Recency):** ưu tiên các bài xuất bản gần hơn trong từng hội nghị và nhóm còn lại của kho 4,210 bài.
+- **Chế độ Cá nhân hóa (khi đã có ≥ 1 bài trong hồ sơ):** tự động tổng hợp vector trung bình 5-Facet từ các bài báo trong **Hồ sơ & Lịch sử** của người dùng để xếp hạng gợi ý trên kho 4,210 bài.
 - Cho phép đổi nóng trực tiếp:
   - **3 bộ Embedding:** `Sentence-BERT (all-mpnet-base-v2)`, `SPECTER2 (allenai/specter2_base)`, `TF-IDF`.
   - **4 phương pháp Tổng thể:** `BO1 · Toàn văn`, `BO2 · 5-Facet Trọng số đều`, `BO3 · 5-Facet Có trọng số`, `BO4 · Lai Toàn văn + 5-Facet`.

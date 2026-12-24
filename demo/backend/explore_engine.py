@@ -125,7 +125,60 @@ class ExploreEngine:
             str, Tuple[float, List[ExplorePaperItem], Optional[str]]
         ] = {}
 
+        # Precompute deterministic Cold-Start order:
+        # 1) Facet completeness (5/5 facets first) + Recency (newer year first)
+        # 2) Round-robin across real conferences (excluding dataset-source tags like CSFCUBE/SCIFACT)
+        #    for broad topic/venue exploration on page 1, followed by remaining corpus papers.
+        self._cold_start_pids: List[str] = self._build_cold_start_order()
+
         self._init_db()
+
+    def _build_cold_start_order(self) -> List[str]:
+        non_venue_tags = {"", "CSFCUBE", "SCIFACT"}
+        venue_buckets: Dict[str, List[Tuple[int, int, str]]] = {}
+        other_papers: List[Tuple[int, int, str]] = []
+
+        for pid in self.service.corpus_pids:
+            p = self.service.papers[pid]
+            pf = self.service.paper_facets.get(pid, {})
+            facet_count = sum(1 for f in FACETS if pf.get(f))
+            year = int(p.year) if isinstance(p.year, int) else 0
+            raw_venue = (p.venue or "").strip()
+            entry = (facet_count, year, pid)
+            if raw_venue.upper() not in non_venue_tags:
+                venue_buckets.setdefault(raw_venue, []).append(entry)
+            else:
+                other_papers.append(entry)
+
+        for entries in venue_buckets.values():
+            entries.sort(key=lambda x: (-x[0], -x[1], x[2]))
+
+        ordered_venues = sorted(
+            venue_buckets.keys(),
+            key=lambda v: (
+                -venue_buckets[v][0][0],
+                -venue_buckets[v][0][1],
+                -len(venue_buckets[v]),
+                v,
+            ),
+        )
+
+        ordered_pids: List[str] = []
+        round_idx = 0
+        while True:
+            added_in_round = False
+            for v in ordered_venues:
+                bucket = venue_buckets[v]
+                if round_idx < len(bucket):
+                    ordered_pids.append(bucket[round_idx][2])
+                    added_in_round = True
+            if not added_in_round:
+                break
+            round_idx += 1
+
+        other_papers.sort(key=lambda x: (-x[0], -x[1], x[2]))
+        ordered_pids.extend(pid for _, _, pid in other_papers)
+        return ordered_pids
 
     def _resolve_kb_pid(self, paper_id: Optional[str], title: Optional[str] = None) -> Optional[str]:
         """Resolve a profile/analysis paper_id or title to a canonical Local KB paper_id (PXXXXXX)."""
@@ -1430,12 +1483,13 @@ class ExploreEngine:
 
         corpus_size = len(self.service.corpus_pids)
 
-        # Cold-start: user hasn't read any papers yet -> paginate through diverse KB papers
+        # Cold-start: user hasn't read any papers yet -> paginate through precomputed diverse KB order
+        # (5/5 facet completeness + recency + round-robin venue diversity)
         if not rows:
             starter_items: List[ExploreRecommendationItem] = []
             valid_seen = 0
             has_more = False
-            for pid in self.service.corpus_pids:
+            for pid in self._cold_start_pids:
                 pf = self.service.paper_facets.get(pid, {})
                 if valid_seen < offset:
                     valid_seen += 1
