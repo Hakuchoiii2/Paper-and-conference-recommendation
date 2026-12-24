@@ -35,6 +35,7 @@ export function InputPage() {
     runtime,
     triggerLoadModel,
     setDrawerOpen,
+    trackAnalysisJob,
   } = useSystem();
 
   const navState =
@@ -42,7 +43,7 @@ export function InputPage() {
       title?: string;
       abstract?: string;
       fromAnalysisId?: string;
-      embedding?: 'tfidf' | 'bert-base';
+      embedding?: 'sbert-mpnet' | 'specter2' | 'tfidf';
       mode?: AnalysisMode;
     } | null) || null;
 
@@ -52,10 +53,12 @@ export function InputPage() {
   const [exampleSearch, setExampleSearch] = useState<string>('');
   const [selectedExampleId, setSelectedExampleId] = useState<string>('');
   const [selectedModel, setSelectedModel] = useState<string>('');
-  const [selectedEmbedding, setSelectedEmbedding] = useState<'tfidf' | 'bert-base'>(() => {
+  const [selectedEmbedding, setSelectedEmbedding] = useState<'sbert-mpnet' | 'specter2' | 'tfidf'>(() => {
     if (navState?.embedding) return navState.embedding;
     const saved = localStorage.getItem('facetrec_embedding');
-    return saved === 'bert-base' || saved === 'tfidf' ? saved : 'tfidf';
+    return saved === 'sbert-mpnet' || saved === 'specter2' || saved === 'tfidf'
+      ? saved
+      : 'sbert-mpnet';
   });
   const [runMode, setRunMode] = useState<AnalysisMode>(() => {
     if (navState?.mode) return navState.mode;
@@ -64,15 +67,27 @@ export function InputPage() {
   });
   const [paperMethod, setPaperMethod] = useState<PaperRankingMethod>(() => {
     const saved = localStorage.getItem('facetrec_paper_method');
-    return saved === 'whole_text' || saved === 'equal_facets' || saved === 'weighted_facets'
+    return saved === 'whole_text' ||
+      saved === 'equal_facets' ||
+      saved === 'weighted_facets' ||
+      saved === 'bo4_hybrid'
       ? saved
       : 'whole_text';
   });
   const [confMethod, setConfMethod] = useState<ConferenceRankingMethod>(() => {
     const saved = localStorage.getItem('facetrec_conf_method');
-    return saved === 'whole_text_knn' || saved === 'flat_facet_knn' || saved === 'gated_knn'
-      ? saved
-      : 'whole_text_knn';
+    if (
+      saved === 'fulltext_softmax' ||
+      saved === 'fulltext_prior_norm' ||
+      saved === 'paper_first_equal' ||
+      saved === 'paper_first_knn' ||
+      saved === 'facet_first_top_m' ||
+      saved === 'facet_first_venue_aligned' ||
+      saved === 'adaptive_fusion'
+    ) {
+      return saved;
+    }
+    return 'fulltext_softmax';
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -210,7 +225,7 @@ export function InputPage() {
   const titleTooLong = title.length > maxTitle;
   const abstractTooLong = abstract.length > maxAbstract;
 
-  const needsFacets = !(paperMethod === 'whole_text' && confMethod === 'whole_text_knn');
+  const needsFacets = !(paperMethod === 'whole_text' && confMethod === 'fulltext_softmax');
   const isSelectedModelReady =
     !needsFacets ||
     runMode === 'precomputed' ||
@@ -268,6 +283,16 @@ export function InputPage() {
         source: runMode,
         created_at: new Date().toISOString(),
       });
+      if (res.status !== 'completed' && res.job_id) {
+        trackAnalysisJob({
+          job_id: res.job_id,
+          analysis_id: res.analysis_id,
+          title: title.trim(),
+          model_key: selectedModel || 'Qwen3-4B',
+          from: 'analyze',
+          source: 'manuscript',
+        });
+      }
       navigate(
         `/analyses/${encodeURIComponent(res.analysis_id)}?job_id=${encodeURIComponent(res.job_id)}`
       );
@@ -516,10 +541,10 @@ export function InputPage() {
               </div>
 
               {/* Cột 2: Embedding */}
-              <div className="flex flex-col justify-between space-y-1.5">
+              <div className="flex flex-col space-y-1.5">
                 <label
                   htmlFor="embedding-select"
-                  className="h-5 flex items-center text-xs font-bold uppercase tracking-wider text-slate-600 truncate"
+                  className="h-5 flex items-center text-xs font-bold uppercase tracking-wider text-slate-600"
                 >
                   2. Embedding (Scorer)
                 </label>
@@ -527,23 +552,26 @@ export function InputPage() {
                 <select
                   id="embedding-select"
                   value={selectedEmbedding}
-                  onChange={(e) => setSelectedEmbedding(e.target.value as 'tfidf' | 'bert-base')}
+                  onChange={(e) => setSelectedEmbedding(e.target.value as 'sbert-mpnet' | 'specter2' | 'tfidf')}
                   className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800 shadow-2xs focus:border-blue-500 focus:outline-none"
                 >
-                  <option value="tfidf">TF-IDF (Mặc định - Nhanh)</option>
-                  <option value="bert-base">BERT-base-uncased (768d)</option>
+                  <option value="sbert-mpnet">Sentence-BERT all-mpnet-base-v2 (768d - Mặc định)</option>
+                  <option value="specter2">SPECTER2 (768d - Khoa học)</option>
+                  <option value="tfidf">TF-IDF Cosine (Nhanh)</option>
                 </select>
 
-                <div className="h-5 flex items-center text-[11px] text-slate-500 truncate">
-                  {selectedEmbedding === 'bert-base'
-                    ? 'Dense vector 768 chiều (google-bert/bert-base-uncased)'
-                    : 'So khớp từ vựng nhanh tức thì'}
+                <div className="min-h-5 text-[11px] leading-snug text-slate-500">
+                  {selectedEmbedding === 'sbert-mpnet'
+                    ? 'Sentence-BERT 768d (sentence-transformers/all-mpnet-base-v2)'
+                    : selectedEmbedding === 'specter2'
+                      ? 'Scientific encoder 768d (allenai/specter2_base, mean pooling)'
+                      : 'So khớp từ vựng nhanh tức thì'}
                 </div>
               </div>
 
               {/* Cột 3: Chế độ thực thi */}
-              <div className="flex flex-col justify-between space-y-1.5">
-                <span className="h-5 flex items-center text-xs font-bold uppercase tracking-wider text-slate-600 truncate">
+              <div className="flex flex-col space-y-1.5">
+                <span className="h-5 flex items-center text-xs font-bold uppercase tracking-wider text-slate-600">
                   3. Chế độ thực thi
                 </span>
 
@@ -572,7 +600,7 @@ export function InputPage() {
                   </button>
                 </div>
 
-                <div className="h-5 flex items-center text-[11px] text-slate-500 truncate">
+                <div className="min-h-5 text-[11px] leading-snug text-slate-500">
                   {runMode === 'precomputed'
                     ? 'Dùng kết quả LLM thật đã tính trước'
                     : 'Chạy trích xuất & xếp hạng mới'}
@@ -583,10 +611,10 @@ export function InputPage() {
             {/* Hàng 2: Chọn Phương pháp gợi ý cho Bài báo & Hội nghị */}
             <div className="grid grid-cols-1 gap-3.5 border-t border-slate-200/80 pt-3.5 md:grid-cols-2">
               {/* Cột 4: Phương pháp gợi ý Bài báo */}
-              <div className="flex flex-col justify-between space-y-1.5">
+              <div className="flex flex-col space-y-1.5">
                 <label
                   htmlFor="paper-method-select"
-                  className="h-5 flex items-center text-xs font-bold uppercase tracking-wider text-slate-600 truncate"
+                  className="h-5 flex items-center text-xs font-bold uppercase tracking-wider text-slate-600"
                 >
                   4. Phương pháp gợi ý Bài báo
                 </label>
@@ -597,25 +625,28 @@ export function InputPage() {
                   onChange={(e) => setPaperMethod(e.target.value as PaperRankingMethod)}
                   className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800 shadow-2xs focus:border-blue-500 focus:outline-none"
                 >
-                  <option value="whole_text">Toàn văn (Full-Text — Mặc định)</option>
-                  <option value="equal_facets">5-Facet Trọng số đều (Equal 0.2 × 5)</option>
-                  <option value="weighted_facets">5-Facet Có trọng số (Weighted)</option>
+                  <option value="whole_text">BO1 · Toàn văn (Full-Text — Mặc định)</option>
+                  <option value="bo4_hybrid">BO4 · Lai Toàn văn + 5-Facet (αG + (1−α)W)</option>
+                  <option value="equal_facets">BO2 · 5-Facet Trọng số đều (0.2 × 5)</option>
+                  <option value="weighted_facets">BO3 · 5-Facet Có trọng số (Weighted)</option>
                 </select>
 
-                <div className="h-5 flex items-center text-[11px] text-slate-500 truncate">
+                <div className="min-h-5 text-[11px] leading-snug text-slate-500">
                   {paperMethod === 'whole_text'
-                    ? 'So sánh trực tiếp toàn văn Title + Abstract'
-                    : paperMethod === 'equal_facets'
-                      ? 'Trích 5 facet, chia đều trọng số 0.2 mỗi facet'
-                      : 'Ưu tiên Problem 0.4, Task/Method 0.2, Dataset/Contrib 0.1'}
+                    ? 'BO1: So sánh trực tiếp toàn văn Title + Abstract'
+                    : paperMethod === 'bo4_hybrid'
+                      ? 'BO4: Kết hợp αG + (1−α)W theo encoder (SBERT α=0.9 · SPECTER2 α=0.8 · TF-IDF α=0.7), fallback F_i → G'
+                      : paperMethod === 'equal_facets'
+                        ? 'BO2: Problem 0.20 · Task 0.20 · Method 0.20 · Dataset 0.20 · Contribution 0.20'
+                        : 'BO3: Problem 0.45 · Task 0.20 · Method 0.05 · Dataset 0.25 · Contribution 0.05'}
                 </div>
               </div>
 
               {/* Cột 5: Phương pháp gợi ý Hội nghị */}
-              <div className="flex flex-col justify-between space-y-1.5">
+              <div className="flex flex-col space-y-1.5">
                 <label
                   htmlFor="conf-method-select"
-                  className="h-5 flex items-center text-xs font-bold uppercase tracking-wider text-slate-600 truncate"
+                  className="h-5 flex items-center text-xs font-bold uppercase tracking-wider text-slate-600"
                 >
                   5. Phương pháp gợi ý Hội nghị
                 </label>
@@ -626,17 +657,29 @@ export function InputPage() {
                   onChange={(e) => setConfMethod(e.target.value as ConferenceRankingMethod)}
                   className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800 shadow-2xs focus:border-blue-500 focus:outline-none"
                 >
-                  <option value="whole_text_knn">Toàn văn k-NN (Full-Text — Mặc định)</option>
-                  <option value="flat_facet_knn">5-Facet Trọng số đều k-NN (Flat 5-Facet)</option>
-                  <option value="gated_knn">Gated 5-Facet k-NN (Cổng Problem)</option>
+                  <option value="fulltext_softmax">Full-text Temp-Softmax (Toàn văn — Mặc định)</option>
+                  <option value="fulltext_prior_norm">Full-text Prior-Norm (Cân bằng nhóm Tail)</option>
+                  <option value="paper_first_equal">Paper-First Equal-weight (0.20×5)</option>
+                  <option value="paper_first_knn">Paper-First Sum-kNN (5-Facet Có trọng số, k=25)</option>
+                  <option value="facet_first_top_m">Facet-First Top-m (5-Facet Có trọng số)</option>
+                  <option value="facet_first_venue_aligned">Facet-First Top-m (Trọng số đều 0.20×5)</option>
+                  <option value="adaptive_fusion">Adaptive Fusion (β=0.3)</option>
                 </select>
 
-                <div className="h-5 flex items-center text-[11px] text-slate-500 truncate">
-                  {confMethod === 'whole_text_knn'
-                    ? 'Top-10 láng giềng toàn văn từ 602 bài Train bỏ phiếu'
-                    : confMethod === 'flat_facet_knn'
-                      ? 'Trích 5 facet chia đều trọng số, Top-10 bỏ phiếu'
-                      : 'Cổng Problem (τ=0.45) × 4 facet giải pháp, Top-10 bỏ phiếu'}
+                <div className="min-h-5 text-[11px] leading-snug text-slate-500">
+                  {confMethod === 'fulltext_softmax'
+                    ? 'Temp-Softmax trên 602 bài Train lịch sử (SBERT/TF-IDF k=30, τ=0.02 · SPECTER2 k=25, τ=0.05)'
+                    : confMethod === 'fulltext_prior_norm'
+                      ? 'Top-30, τ=0.20, chuẩn hóa mật độ N_v^0.5 — tăng Macro-Hit@3 & nhóm hội nghị Tail'
+                      : confMethod === 'paper_first_equal'
+                        ? 'Trọng số đều 0.20×5 + Dynamic Renorm · Temp-Softmax (k=25, τ=0.20) / Sum-kNN (k=25)'
+                        : confMethod === 'paper_first_knn'
+                          ? 'Chấm 5-Facet từng bài trước (0.40/0.20/0.20/0.10/0.10 + Dynamic Renorm) → cộng Top-25 bài theo hội nghị'
+                          : confMethod === 'facet_first_top_m'
+                            ? 'Lấy Top-m bài/hội nghị theo từng facet (m=2 SPECTER2, m=3 SBERT/TF-IDF) với trọng số (0.40/0.20/0.20/0.10/0.10)'
+                            : confMethod === 'facet_first_venue_aligned'
+                              ? 'Lấy Top-m bài/hội nghị theo từng facet (m=2 SPECTER2, m=3 SBERT/TF-IDF) với trọng số đều 0.20 × 5'
+                              : 'Dung hợp z-score giữa Full-text Temp-Softmax và Facet-First Top-m (β = 0.3)'}
                 </div>
               </div>
             </div>
@@ -649,7 +692,12 @@ export function InputPage() {
             </div>
           )}
 
-          <div className="flex items-center justify-end pt-1">
+          <div className="flex items-center justify-end gap-3 pt-1">
+            {(!title.trim() || !abstract.trim()) && (
+              <span className="text-xs text-slate-400">
+                Nhập đủ Tiêu đề và Tóm tắt (hoặc chọn bài mẫu) để bắt đầu phân tích
+              </span>
+            )}
             <button
               type="submit"
               disabled={submitting || !title.trim() || !abstract.trim()}

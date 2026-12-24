@@ -1,4 +1,5 @@
 export type FacetKey = 'problem' | 'task' | 'method' | 'dataset' | 'contribution';
+export type TargetFacet = 'overall' | FacetKey;
 
 export type AnalysisMode = 'live' | 'precomputed';
 
@@ -125,8 +126,16 @@ export interface AnalysisDetail {
   timings: AnalysisTimings;
 }
 
-export type PaperRankingMethod = 'whole_text' | 'equal_facets' | 'weighted_facets';
-export type ConferenceRankingMethod = 'whole_text_knn' | 'flat_facet_knn' | 'gated_knn';
+export type EmbeddingModel = 'sbert-mpnet' | 'specter2' | 'tfidf';
+export type PaperRankingMethod = 'whole_text' | 'equal_facets' | 'weighted_facets' | 'bo4_hybrid';
+export type ConferenceRankingMethod =
+  | 'fulltext_softmax'
+  | 'fulltext_prior_norm'
+  | 'paper_first_equal'
+  | 'paper_first_knn'
+  | 'facet_first_top_m'
+  | 'facet_first_venue_aligned'
+  | 'adaptive_fusion';
 
 export interface CreateAnalysisRequest {
   title: string;
@@ -136,6 +145,7 @@ export interface CreateAnalysisRequest {
   embedding_model?: string;
   paper_ranking_method?: PaperRankingMethod;
   conference_ranking_method?: ConferenceRankingMethod;
+  target_facet?: TargetFacet;
   use_kb_cache?: boolean;
   idempotency_key?: string;
 }
@@ -144,6 +154,25 @@ export interface CreateAnalysisResponse {
   analysis_id: string;
   job_id: string;
   status: JobStatusType;
+}
+
+export interface RerankAnalysisRequest {
+  embedding_model?: EmbeddingModel;
+  paper_ranking_method?: PaperRankingMethod;
+  conference_ranking_method?: ConferenceRankingMethod;
+  target_facet?: TargetFacet;
+  top_k?: number;
+}
+
+export interface RerankAnalysisResponse {
+  analysis_id: string;
+  embedding_model: EmbeddingModel;
+  paper_ranking_method: PaperRankingMethod;
+  conference_ranking_method: ConferenceRankingMethod;
+  target_facet?: TargetFacet;
+  ranking_ms: number;
+  paper_rankings: PaperRankingResponse;
+  conference_rankings: ConferenceRankingResponse;
 }
 
 export interface JobResponse {
@@ -179,6 +208,7 @@ export interface PaperRankingResponse {
   scorer_name: string;
   score_unit: string;
   scorer_note: string;
+  target_facet?: TargetFacet;
   top_k: number;
   total_available: number;
   items: PaperRecommendationItem[];
@@ -288,6 +318,7 @@ export interface RepresentativePaperItem {
   authors?: string[] | null;
   url?: string | null;
   abstract?: string | null;
+  similarity_score?: number | null;
   supporting_facets: FacetKey[];
   evidences: EvidenceSpan[];
   selection_rule: string;
@@ -328,6 +359,33 @@ export interface ExploreSearchResponse {
   external_warning?: string | null;
   latency_ms: number;
   items: ExplorePaperItem[];
+}
+
+export interface ExploreSearchIntentResponse {
+  query: string;
+  target_facet: TargetFacet;
+  confidence: number;
+  reason: string;
+  provider: string;
+  model: string;
+  source: 'llm_api' | 'cache' | 'fallback';
+  rate_limited?: boolean;
+  warning?: string | null;
+  latency_ms: number;
+}
+
+export interface IntentProviderOption {
+  id: string;
+  label: string;
+  model: string;
+  configured: boolean;
+}
+
+export interface ExploreSearchIntentProvidersResponse {
+  default_provider: string;
+  active_chain: string[];
+  prompt_file: string;
+  providers: IntentProviderOption[];
 }
 
 export interface ExploreOpenPaperRequest {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
@@ -31,11 +31,41 @@ import { getExploreUserId, notifyProfileUpdated } from '../utils/userSession';
 import type {
   AnalysisDetail,
   AnalysisSource,
+  ConferenceRankingMethod,
   ConferenceRankingResponse,
+  ExploreSearchIntentResponse,
   FacetKey,
   JobResponse,
+  PaperRankingMethod,
   PaperRankingResponse,
+  TargetFacet,
 } from '../types/api';
+
+function parseEmbeddingFromScorer(scorer?: string): 'sbert-mpnet' | 'specter2' | 'tfidf' {
+  const s = (scorer || '').toLowerCase();
+  if (s.includes('tfidf') || s.includes('tf-idf')) return 'tfidf';
+  if (s.includes('specter')) return 'specter2';
+  return 'sbert-mpnet';
+}
+
+function parsePaperMethodFromScorer(scorer?: string): PaperRankingMethod {
+  const s = (scorer || '').toLowerCase();
+  if (s.includes('bo4_hybrid')) return 'bo4_hybrid';
+  if (s.includes('weighted_facets')) return 'weighted_facets';
+  if (s.includes('equal_facets')) return 'equal_facets';
+  return 'whole_text';
+}
+
+function parseConfMethodFromScorer(scorer?: string): ConferenceRankingMethod {
+  const s = (scorer || '').toLowerCase();
+  if (s.includes('prior_norm')) return 'fulltext_prior_norm';
+  if (s.includes('paper_first_equal')) return 'paper_first_equal';
+  if (s.includes('adaptive_fusion') || s.includes('gated')) return 'adaptive_fusion';
+  if (s.includes('facet_first_venue_aligned')) return 'facet_first_venue_aligned';
+  if (s.includes('paper_first')) return 'paper_first_knn';
+  if (s.includes('facet_first') || s.includes('flat_facet')) return 'facet_first_top_m';
+  return 'fulltext_softmax';
+}
 
 function cleanVenue(venue?: string | null): string | null {
   if (!venue) return null;
@@ -52,8 +82,11 @@ const SOURCE_LABELS: Record<AnalysisSource, { label: string; className: string }
 
 export function AnalysisResultPage() {
   const { analysisId = '' } = useParams<{ analysisId: string }>();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const searchIntent =
+    (location.state as { searchIntent?: ExploreSearchIntentResponse | null } | null)?.searchIntent || null;
   const {
     apiClient,
     runtime,
@@ -81,6 +114,14 @@ export function AnalysisResultPage() {
   const [reExtracting, setReExtracting] = useState(false);
   const [reExtractError, setReExtractError] = useState<string | null>(null);
 
+  const [rankEmbedding, setRankEmbedding] = useState<'sbert-mpnet' | 'specter2' | 'tfidf'>(exploreEmbedding);
+  const [rankPaperMethod, setRankPaperMethod] = useState<PaperRankingMethod>(explorePaperMethod);
+  const [rankConfMethod, setRankConfMethod] = useState<ConferenceRankingMethod>(exploreConfMethod);
+  const [rankTargetFacet, setRankTargetFacet] = useState<TargetFacet>(
+    searchIntent?.target_facet || 'overall'
+  );
+  const [reranking, setReranking] = useState(false);
+
   const fetchAnalysisAndRankings = useCallback(
     async (k: number) => {
       try {
@@ -107,10 +148,16 @@ export function AnalysisResultPage() {
           if (papersRes.status === 'fulfilled') {
             loadedPapers = papersRes.value;
             setPaperRanking(papersRes.value);
+            setRankEmbedding(parseEmbeddingFromScorer(papersRes.value.scorer_name));
+            setRankPaperMethod(parsePaperMethodFromScorer(papersRes.value.scorer_name));
+            if (papersRes.value.target_facet) {
+              setRankTargetFacet(papersRes.value.target_facet);
+            }
           }
           if (confsRes.status === 'fulfilled') {
             loadedConfs = confsRes.value;
             setConfRanking(confsRes.value);
+            setRankConfMethod(parseConfMethodFromScorer(confsRes.value.scorer_name));
           }
         }
         saveAnalysisSnapshot({
@@ -245,6 +292,62 @@ export function AnalysisResultPage() {
   const returnQuery = `tab=${activeTab}&top_k=${topK}${fromExplore ? '&from=explore' : ''}`;
   const activeExtractorModel = runtime?.loaded_model_key || 'Qwen3-4B';
 
+  const handleRerankChange = async (next: {
+    embedding?: 'sbert-mpnet' | 'specter2' | 'tfidf';
+    paperMethod?: PaperRankingMethod;
+    confMethod?: ConferenceRankingMethod;
+    targetFacet?: TargetFacet;
+  }) => {
+    if (!analysis) return;
+    const nextEmb = next.embedding ?? rankEmbedding;
+    const nextPaper = next.paperMethod ?? rankPaperMethod;
+    const nextConf = next.confMethod ?? rankConfMethod;
+    const nextTargetFacet = next.targetFacet ?? rankTargetFacet;
+    setRankEmbedding(nextEmb);
+    setRankPaperMethod(nextPaper);
+    setRankConfMethod(nextConf);
+    setRankTargetFacet(nextTargetFacet);
+    setReranking(true);
+    setReExtractError(null);
+    try {
+      const res = await apiClient.rerankAnalysis(analysisId, {
+        embedding_model: nextEmb,
+        paper_ranking_method: nextPaper,
+        conference_ranking_method: nextConf,
+        target_facet: nextTargetFacet,
+        top_k: topK,
+      });
+      setPaperRanking(res.paper_rankings);
+      setConfRanking(res.conference_rankings);
+      setAnalysis((prev) =>
+        prev
+          ? {
+              ...prev,
+              timings: {
+                ...prev.timings,
+                ranking_ms: res.ranking_ms,
+              },
+            }
+          : prev
+      );
+      saveAnalysisSnapshot({
+        analysis: {
+          ...analysis,
+          timings: { ...analysis.timings, ranking_ms: res.ranking_ms },
+        },
+        paperRanking: res.paper_rankings,
+        confRanking: res.conference_rankings,
+        saved_at: new Date().toISOString(),
+      });
+    } catch (err) {
+      setReExtractError(
+        err instanceof Error ? err.message : 'Không thể xếp hạng lại với cấu hình mới.'
+      );
+    } finally {
+      setReranking(false);
+    }
+  };
+
   const handleReExtractLive = async () => {
     if (!analysis) return;
     setReExtracting(true);
@@ -255,9 +358,9 @@ export function AnalysisResultPage() {
         abstract: analysis.abstract,
         model_key: activeExtractorModel,
         mode: 'live',
-        embedding_model: exploreEmbedding,
-        paper_ranking_method: explorePaperMethod,
-        conference_ranking_method: exploreConfMethod,
+        embedding_model: rankEmbedding,
+        paper_ranking_method: rankPaperMethod,
+        conference_ranking_method: rankConfMethod,
         use_kb_cache: false,
       });
       const params = new URLSearchParams();
@@ -393,24 +496,22 @@ export function AnalysisResultPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {analysis.provenance.source !== 'live' && (
-                  <button
-                    type="button"
-                    disabled={reExtracting}
-                    onClick={handleReExtractLive}
-                    title={`Chạy trích xuất 5-Facet trực tiếp bằng model hiện tại (${activeExtractorModel})`}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-60 transition"
-                  >
-                    {reExtracting ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Sparkles className="h-3.5 w-3.5" />
-                    )}
-                    {reExtracting
-                      ? 'Đang khởi chạy...'
-                      : `Trích xuất lại (Live • ${activeExtractorModel})`}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={reExtracting}
+                  onClick={handleReExtractLive}
+                  title={`Chạy trích xuất 5-Facet trực tiếp bằng model hệ thống đang nạp (${activeExtractorModel})`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-60 transition"
+                >
+                  {reExtracting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  {reExtracting
+                    ? 'Đang khởi chạy...'
+                    : `Trích xuất lại (Live • ${activeExtractorModel})`}
+                </button>
                 {!fromExplore && (
                   <button
                     type="button"
@@ -591,38 +692,125 @@ export function AnalysisResultPage() {
               <h2 className="text-base font-bold text-slate-900">
                 Kết quả Khuyến nghị (Bài báo & Hội nghị)
               </h2>
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-slate-500 font-medium">Hiển thị Top-k:</span>
-                {[5, 10, 20].map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => handleTopKChange(k)}
-                    className={`rounded-md px-2.5 py-1 font-medium transition ${
-                      topK === k
-                        ? 'bg-blue-600 text-white'
-                        : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-                    }`}
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-500 font-medium">Embedding:</span>
+                  <select
+                    aria-label="Chọn mô hình embedding để xếp hạng lại"
+                    value={rankEmbedding}
+                    disabled={reranking}
+                    onChange={(e) =>
+                      handleRerankChange({ embedding: e.target.value as 'sbert-mpnet' | 'specter2' | 'tfidf' })
+                    }
+                    className="h-7 rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none disabled:opacity-60"
                   >
-                    {k}
-                  </button>
-                ))}
+                    <option value="sbert-mpnet">Sentence-BERT mpnet (768d)</option>
+                    <option value="specter2">SPECTER2 (768d)</option>
+                    <option value="tfidf">TF-IDF</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-500 font-medium">Hiển thị Top-k:</span>
+                  {[5, 10, 20].map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => handleTopKChange(k)}
+                      className={`rounded-md px-2.5 py-1 font-medium transition ${
+                        topK === k
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {k}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 items-start">
               {/* Left Column: Paper Recommendations */}
               <div className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
-                <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-blue-50/50 px-4 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-blue-50/50 px-4 py-3">
                   <div className="flex items-center gap-2">
                     <FileText className="h-4.5 w-4.5 text-blue-600" />
                     <h3 className="text-sm font-bold text-slate-900">Gợi ý Bài báo liên quan</h3>
                   </div>
-                  {paperRanking?.score_unit && (
-                    <span className="rounded-md border border-blue-200 bg-white px-2 py-0.5 font-mono text-[10px] text-blue-700">
-                      {paperRanking.score_unit}
+                  <div className="flex items-center gap-1.5">
+                    {reranking && <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />}
+                    <select
+                      aria-label="Chọn phương pháp gợi ý bài báo"
+                      value={rankPaperMethod}
+                      disabled={reranking || rankTargetFacet !== 'overall'}
+                      title={
+                        rankTargetFacet !== 'overall'
+                          ? 'Đang ở chế độ BF4 theo khía cạnh — chọn Tổng thể để đổi phương pháp BO'
+                          : undefined
+                      }
+                      onChange={(e) =>
+                        handleRerankChange({ paperMethod: e.target.value as PaperRankingMethod })
+                      }
+                      className="h-7 rounded-md border border-blue-200 bg-white px-2 text-xs font-medium text-blue-800 focus:border-blue-500 focus:outline-none disabled:opacity-60"
+                    >
+                      <option value="whole_text">BO1 · Toàn văn (Full-Text)</option>
+                      <option value="bo4_hybrid">BO4 · Lai Toàn văn + 5-Facet</option>
+                      <option value="equal_facets">BO2 · 5-Facet Trọng số đều (0.2 × 5)</option>
+                      <option value="weighted_facets">BO3 · 5-Facet Có trọng số</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Exp-B Multifacet BF4 Target Facet Selector Bar */}
+                <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      Ưu tiên khía cạnh (BF4):
                     </span>
-                  )}
+                    {searchIntent && searchIntent.query && (
+                      <span
+                        title={searchIntent.reason}
+                        className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        Từ tìm kiếm &ldquo;{searchIntent.query}&rdquo;
+                        {searchIntent.source === 'llm_api' && searchIntent.provider
+                          ? ` • ${searchIntent.provider}`
+                          : ''}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(['overall', ...FACET_ORDER] as TargetFacet[]).map((tf) => {
+                      const active = rankTargetFacet === tf;
+                      const isAutoDetected =
+                        searchIntent &&
+                        searchIntent.target_facet === tf &&
+                        tf !== 'overall';
+                      const label = tf === 'overall' ? 'Tổng thể' : FACET_META[tf].labelEn;
+                      return (
+                        <button
+                          key={tf}
+                          type="button"
+                          disabled={reranking}
+                          onClick={() => handleRerankChange({ targetFacet: tf })}
+                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition disabled:opacity-60 ${
+                            active
+                              ? 'bg-blue-600 text-white shadow-2xs'
+                              : 'bg-white border border-slate-200 text-slate-700 hover:border-blue-300 hover:text-blue-700'
+                          }`}
+                        >
+                          {label}
+                          {isAutoDetected && (
+                            <Sparkles
+                              className={`h-3 w-3 ${active ? 'text-blue-100' : 'text-indigo-500'}`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <div className="p-4 space-y-3">
@@ -715,11 +903,28 @@ export function AnalysisResultPage() {
                         : 'Gợi ý Hội nghị phù hợp'}
                     </h3>
                   </div>
-                  {confRanking?.score_unit && (
-                    <span className="rounded-md border border-indigo-200 bg-white px-2 py-0.5 font-mono text-[10px] text-indigo-700">
-                      {confRanking.score_unit}
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {reranking && <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />}
+                    <select
+                      aria-label="Chọn phương pháp gợi ý hội nghị"
+                      value={rankConfMethod}
+                      disabled={reranking}
+                      onChange={(e) =>
+                        handleRerankChange({
+                          confMethod: e.target.value as ConferenceRankingMethod,
+                        })
+                      }
+                      className="h-7 rounded-md border border-indigo-200 bg-white px-2 text-xs font-medium text-indigo-800 focus:border-indigo-500 focus:outline-none disabled:opacity-60"
+                    >
+                      <option value="fulltext_softmax">Full-text Temp-Softmax</option>
+                      <option value="fulltext_prior_norm">Full-text Prior-Norm (Tail)</option>
+                      <option value="paper_first_equal">Paper-First Equal-weight (0.20×5)</option>
+                      <option value="paper_first_knn">Paper-First Sum-kNN (k=25)</option>
+                      <option value="facet_first_top_m">Facet-First Top-m (Có trọng số)</option>
+                      <option value="facet_first_venue_aligned">Facet-First Top-m (Venue-Aligned 0.2×5)</option>
+                      <option value="adaptive_fusion">Adaptive Fusion (β=0.3) [Tham chiếu]</option>
+                    </select>
+                  </div>
                 </div>
 
                 <div className="p-4 space-y-3">

@@ -4,10 +4,23 @@ from typing import Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 FacetKey = Literal["problem", "task", "method", "dataset", "contribution"]
+TargetFacet = Literal["overall", "problem", "task", "method", "dataset", "contribution"]
 AnalysisMode = Literal["live", "precomputed"]
 AnalysisSource = Literal["live", "cache", "precomputed"]
-PaperRankingMethod = Literal["whole_text", "equal_facets", "weighted_facets"]
-ConferenceRankingMethod = Literal["whole_text_knn", "flat_facet_knn", "gated_knn"]
+PaperRankingMethod = Literal["whole_text", "equal_facets", "weighted_facets", "bo4_hybrid"]
+ConferenceRankingMethod = Literal[
+    "fulltext_softmax",
+    "fulltext_prior_norm",
+    "paper_first_equal",
+    "paper_first_knn",
+    "facet_first_top_m",
+    "facet_first_venue_aligned",
+    "adaptive_fusion",
+    # Backward-compatible aliases (normalized in backend)
+    "whole_text_knn",
+    "flat_facet_knn",
+    "gated_knn",
+]
 JobStatusType = Literal["queued", "running", "completed", "failed"]
 JobStage = Literal[
     "queued",
@@ -136,9 +149,10 @@ class CreateAnalysisRequest(BaseModel):
     abstract: str
     model_key: str
     mode: AnalysisMode = "live"
-    embedding_model: Optional[str] = "tfidf"
+    embedding_model: Optional[str] = "sbert-mpnet"
     paper_ranking_method: PaperRankingMethod = "whole_text"
-    conference_ranking_method: ConferenceRankingMethod = "whole_text_knn"
+    conference_ranking_method: ConferenceRankingMethod = "fulltext_softmax"
+    target_facet: TargetFacet = "overall"
     use_kb_cache: bool = False
     idempotency_key: Optional[str] = None
 
@@ -147,6 +161,25 @@ class CreateAnalysisResponse(BaseModel):
     analysis_id: str
     job_id: str
     status: JobStatusType
+
+
+class RerankAnalysisRequest(BaseModel):
+    embedding_model: Optional[str] = None
+    paper_ranking_method: Optional[PaperRankingMethod] = None
+    conference_ranking_method: Optional[ConferenceRankingMethod] = None
+    target_facet: Optional[TargetFacet] = None
+    top_k: int = Field(default=10, ge=1, le=50)
+
+
+class RerankAnalysisResponse(BaseModel):
+    analysis_id: str
+    embedding_model: str
+    paper_ranking_method: PaperRankingMethod
+    conference_ranking_method: ConferenceRankingMethod
+    target_facet: TargetFacet = "overall"
+    ranking_ms: int
+    paper_rankings: "PaperRankingResponse"
+    conference_rankings: "ConferenceRankingResponse"
 
 
 class JobError(BaseModel):
@@ -184,6 +217,7 @@ class PaperRankingResponse(BaseModel):
     scorer_name: str
     score_unit: str
     scorer_note: str
+    target_facet: TargetFacet = "overall"
     top_k: int
     total_available: int
     items: List[PaperRecommendationItem]
@@ -211,6 +245,9 @@ class ConferenceRankingResponse(BaseModel):
     total_available: int
     items: List[ConferenceRecommendationItem]
     error_message: Optional[str] = None
+
+
+RerankAnalysisResponse.model_rebuild()
 
 
 class PaperDetail(BaseModel):
@@ -293,6 +330,7 @@ class RepresentativePaperItem(BaseModel):
     authors: Optional[List[str]] = None
     url: Optional[str] = None
     abstract: Optional[str] = None
+    similarity_score: Optional[float] = None
     supporting_facets: List[FacetKey]
     evidences: List[EvidenceSpan]
     selection_rule: str
@@ -331,6 +369,38 @@ class ExploreSearchResponse(BaseModel):
     external_warning: Optional[str] = None
     latency_ms: float
     items: List[ExplorePaperItem]
+
+
+class ExploreSearchIntentRequest(BaseModel):
+    query: str = ""
+    provider: Optional[str] = "auto"
+
+
+class ExploreSearchIntentResponse(BaseModel):
+    query: str
+    target_facet: TargetFacet = "overall"
+    confidence: float = 0.0
+    reason: str = ""
+    provider: str = "disabled"
+    model: str = ""
+    source: Literal["llm_api", "cache", "fallback"] = "fallback"
+    rate_limited: bool = False
+    warning: Optional[str] = None
+    latency_ms: float = 0.0
+
+
+class IntentProviderOption(BaseModel):
+    id: str
+    label: str
+    model: str = ""
+    configured: bool = False
+
+
+class ExploreSearchIntentProvidersResponse(BaseModel):
+    default_provider: str = "auto"
+    active_chain: List[str] = Field(default_factory=list)
+    prompt_file: str = "search_intent_router.md"
+    providers: List[IntentProviderOption] = Field(default_factory=list)
 
 
 class ExploreOpenPaperRequest(BaseModel):

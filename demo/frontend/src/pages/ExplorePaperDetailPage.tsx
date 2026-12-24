@@ -11,7 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useSystem } from '../context/SystemContext';
-import type { ExplorePaperItem } from '../types/api';
+import type { ExplorePaperItem, ExploreSearchIntentResponse } from '../types/api';
 import { getExploreUserId } from '../utils/userSession';
 
 function cleanVenue(venue?: string | null): string | null {
@@ -35,11 +35,16 @@ export function ExplorePaperDetailPage() {
     exploreConfMethod,
     setExploreConfMethod,
     runtime,
+    trackAnalysisJob,
   } = useSystem();
   const userId = getExploreUserId();
 
-  const passedPaper =
-    (location.state as { paper?: Partial<ExplorePaperItem> } | null)?.paper || null;
+  const navState = location.state as {
+    paper?: Partial<ExplorePaperItem>;
+    searchIntent?: ExploreSearchIntentResponse | null;
+  } | null;
+  const passedPaper = navState?.paper || null;
+  const searchIntent = navState?.searchIntent || null;
 
   const [paper, setPaper] = useState<ExplorePaperItem | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(true);
@@ -60,15 +65,24 @@ export function ExplorePaperDetailPage() {
         embedding_model: exploreEmbedding,
         paper_ranking_method: explorePaperMethod,
         conference_ranking_method: exploreConfMethod,
+        target_facet: searchIntent?.target_facet || 'overall',
         use_kb_cache: true,
       });
       const params = new URLSearchParams({ from: 'explore' });
       if (resp.status !== 'completed' && resp.job_id) {
         params.set('job_id', resp.job_id);
+        trackAnalysisJob({
+          job_id: resp.job_id,
+          analysis_id: resp.analysis_id,
+          title: targetPaper.title,
+          model_key: activeModel,
+          from: 'explore',
+          source: targetPaper.source === 'openalex' ? 'explore_openalex' : 'explore_kb',
+        });
       }
       navigate(`/analyses/${encodeURIComponent(resp.analysis_id)}?${params.toString()}`, {
         replace: replaceNav,
-        state: { from: 'explore' },
+        state: { from: 'explore', searchIntent },
       });
     } catch (err) {
       setError(
@@ -278,11 +292,12 @@ export function ExplorePaperDetailPage() {
                   </span>
                   <select
                     value={exploreEmbedding}
-                    onChange={(e) => setExploreEmbedding(e.target.value as 'bert-base' | 'tfidf')}
+                    onChange={(e) => setExploreEmbedding(e.target.value as 'sbert-mpnet' | 'specter2' | 'tfidf')}
                     className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none"
                   >
-                    <option value="bert-base">BERT-base-uncased (768d)</option>
-                    <option value="tfidf">TF-IDF Cosine (Baseline nhẹ)</option>
+                    <option value="sbert-mpnet">Sentence-BERT all-mpnet-base-v2 (768d - Mặc định)</option>
+                    <option value="specter2">SPECTER2 (768d - Khoa học)</option>
+                    <option value="tfidf">TF-IDF Cosine</option>
                   </select>
                 </div>
 
@@ -294,14 +309,15 @@ export function ExplorePaperDetailPage() {
                     value={explorePaperMethod}
                     onChange={(e) =>
                       setExplorePaperMethod(
-                        e.target.value as 'weighted_facets' | 'equal_facets' | 'whole_text'
+                        e.target.value as 'weighted_facets' | 'equal_facets' | 'whole_text' | 'bo4_hybrid'
                       )
                     }
                     className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none"
                   >
-                    <option value="weighted_facets">Weighted 5-Facet (0.4/0.2/0.2/0.1/0.1)</option>
-                    <option value="equal_facets">Equal 5-Facet (Trọng số đều 0.2)</option>
-                    <option value="whole_text">Whole-Text (So sánh toàn văn)</option>
+                    <option value="whole_text">BO1 · Toàn văn (Full-Text — Mặc định)</option>
+                    <option value="bo4_hybrid">BO4 · Lai Toàn văn + 5-Facet (αG + (1−α)W)</option>
+                    <option value="equal_facets">BO2 · 5-Facet Trọng số đều (0.2 × 5)</option>
+                    <option value="weighted_facets">BO3 · 5-Facet Có trọng số (Weighted)</option>
                   </select>
                 </div>
 
@@ -313,14 +329,25 @@ export function ExplorePaperDetailPage() {
                     value={exploreConfMethod}
                     onChange={(e) =>
                       setExploreConfMethod(
-                        e.target.value as 'gated_knn' | 'flat_facet_knn' | 'whole_text_knn'
+                        e.target.value as
+                          | 'fulltext_softmax'
+                          | 'fulltext_prior_norm'
+                          | 'paper_first_equal'
+                          | 'paper_first_knn'
+                          | 'facet_first_top_m'
+                          | 'facet_first_venue_aligned'
+                          | 'adaptive_fusion'
                       )
                     }
                     className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none"
                   >
-                    <option value="gated_knn">Gated 5-Facet k-NN (Cổng Problem)</option>
-                    <option value="flat_facet_knn">Flat 5-Facet k-NN (Phẳng)</option>
-                    <option value="whole_text_knn">Whole-Text k-NN (Toàn văn)</option>
+                    <option value="fulltext_softmax">Full-text Temp-Softmax (Mặc định)</option>
+                    <option value="fulltext_prior_norm">Full-text Prior-Norm (Cứu nhóm Tail)</option>
+                    <option value="paper_first_equal">Paper-First Equal-weight (0.20×5)</option>
+                    <option value="paper_first_knn">Paper-First Sum-kNN (Có trọng số, k=25)</option>
+                    <option value="facet_first_top_m">Facet-First Top-m (Có trọng số)</option>
+                    <option value="facet_first_venue_aligned">Facet-First Top-m (Venue-Aligned 0.2×5)</option>
+                    <option value="adaptive_fusion">Adaptive Fusion (β=0.3) [Tham chiếu]</option>
                   </select>
                 </div>
               </div>

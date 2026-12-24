@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   apiClient,
   getDefaultBaseUrl,
@@ -8,12 +8,42 @@ import {
 import type { ApiClient } from '../services/api/client';
 import type {
   ConferenceRankingMethod,
+  FacetKey,
   ModelInfo,
   PaperRankingMethod,
   RuntimeStatus,
 } from '../types/api';
+import { FACET_ORDER } from '../constants/facets';
+import { getExploreUserId, notifyProfileUpdated } from '../utils/userSession';
 
-export type ExploreEmbeddingModel = 'bert-base' | 'tfidf';
+export type ExploreEmbeddingModel = 'sbert-mpnet' | 'specter2' | 'tfidf';
+
+export interface BackgroundAnalysisJob {
+  job_id: string;
+  analysis_id: string;
+  title: string;
+  model_key: string;
+  from: 'explore' | 'analyze';
+  source?: string;
+  status: 'queued' | 'running' | 'completed' | 'failed';
+  stage_label: string;
+  error_message?: string | null;
+  started_at: string;
+}
+
+const BG_ANALYSES_STORAGE_KEY = 'facetrec_bg_analyses_v1';
+
+function loadStoredBgAnalyses(): BackgroundAnalysisJob[] {
+  try {
+    const raw = sessionStorage.getItem(BG_ANALYSES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.slice(0, 10);
+  } catch {
+    return [];
+  }
+}
 
 interface SystemContextValue {
   baseUrl: string;
@@ -35,6 +65,17 @@ interface SystemContextValue {
   resetBaseUrl: () => void;
   refreshRuntime: () => Promise<void>;
   triggerLoadModel: (modelKey: string) => Promise<void>;
+  backgroundAnalyses: BackgroundAnalysisJob[];
+  trackAnalysisJob: (job: {
+    job_id: string;
+    analysis_id: string;
+    title: string;
+    model_key: string;
+    from: 'explore' | 'analyze';
+    source?: string;
+    stage_label?: string;
+  }) => void;
+  dismissBackgroundAnalysis: (jobId: string) => void;
 }
 
 const SystemContext = createContext<SystemContextValue | null>(null);
@@ -47,21 +88,41 @@ export function SystemProvider({ children }: { children: React.ReactNode }) {
   const [isSwitchingModel, setIsSwitchingModel] = useState(false);
   const [switchModelMessage, setSwitchModelMessage] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [backgroundAnalyses, setBackgroundAnalyses] = useState<BackgroundAnalysisJob[]>(() =>
+    loadStoredBgAnalyses()
+  );
+  const bgAnalysesRef = useRef<BackgroundAnalysisJob[]>(backgroundAnalyses);
+  bgAnalysesRef.current = backgroundAnalyses;
+  const syncedBgIdsRef = useRef<Set<string>>(new Set());
   const [exploreEmbedding, setExploreEmbeddingState] = useState<ExploreEmbeddingModel>(() => {
     const saved = localStorage.getItem('facetrec_explore_embedding');
-    return saved === 'tfidf' || saved === 'bert-base' ? saved : 'bert-base';
+    return saved === 'sbert-mpnet' || saved === 'specter2' || saved === 'tfidf'
+      ? saved
+      : 'sbert-mpnet';
   });
   const [explorePaperMethod, setExplorePaperMethodState] = useState<PaperRankingMethod>(() => {
     const saved = localStorage.getItem('facetrec_explore_paper_method');
-    return saved === 'whole_text' || saved === 'equal_facets' || saved === 'weighted_facets'
+    return saved === 'whole_text' ||
+      saved === 'equal_facets' ||
+      saved === 'weighted_facets' ||
+      saved === 'bo4_hybrid'
       ? saved
-      : 'weighted_facets';
+      : 'whole_text';
   });
   const [exploreConfMethod, setExploreConfMethodState] = useState<ConferenceRankingMethod>(() => {
     const saved = localStorage.getItem('facetrec_explore_conf_method');
-    return saved === 'whole_text_knn' || saved === 'flat_facet_knn' || saved === 'gated_knn'
-      ? saved
-      : 'gated_knn';
+    if (
+      saved === 'fulltext_softmax' ||
+      saved === 'fulltext_prior_norm' ||
+      saved === 'paper_first_equal' ||
+      saved === 'paper_first_knn' ||
+      saved === 'facet_first_top_m' ||
+      saved === 'facet_first_venue_aligned' ||
+      saved === 'adaptive_fusion'
+    ) {
+      return saved;
+    }
+    return 'fulltext_softmax';
   });
 
   const setExploreEmbedding = useCallback((emb: ExploreEmbeddingModel) => {
@@ -112,6 +173,154 @@ export function SystemProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     refreshRuntime();
   }, [refreshRuntime, baseUrl]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(BG_ANALYSES_STORAGE_KEY, JSON.stringify(backgroundAnalyses));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [backgroundAnalyses]);
+
+  const trackAnalysisJob = useCallback(
+    (job: {
+      job_id: string;
+      analysis_id: string;
+      title: string;
+      model_key: string;
+      from: 'explore' | 'analyze';
+      source?: string;
+      stage_label?: string;
+    }) => {
+      setBackgroundAnalyses((prev) => {
+        const filtered = prev.filter(
+          (item) => item.job_id !== job.job_id && item.analysis_id !== job.analysis_id
+        );
+        const nextItem: BackgroundAnalysisJob = {
+          job_id: job.job_id,
+          analysis_id: job.analysis_id,
+          title: job.title,
+          model_key: job.model_key,
+          from: job.from,
+          source: job.source,
+          status: 'running',
+          stage_label: job.stage_label || `Đang chạy ${job.model_key} trích xuất 5 facet...`,
+          error_message: null,
+          started_at: new Date().toISOString(),
+        };
+        return [nextItem, ...filtered].slice(0, 10);
+      });
+    },
+    []
+  );
+
+  const dismissBackgroundAnalysis = useCallback((jobId: string) => {
+    setBackgroundAnalyses((prev) => prev.filter((item) => item.job_id !== jobId));
+  }, []);
+
+  const hasActiveBgJobs = backgroundAnalyses.some(
+    (j) => j.status === 'queued' || j.status === 'running'
+  );
+
+  useEffect(() => {
+    if (!hasActiveBgJobs) return;
+    let cancelled = false;
+    let inFlight = false;
+
+    const pollActive = async () => {
+      if (inFlight || cancelled) return;
+      const activeJobs = bgAnalysesRef.current.filter(
+        (j) => j.status === 'queued' || j.status === 'running'
+      );
+      if (activeJobs.length === 0) return;
+
+      inFlight = true;
+      let anyFinished = false;
+      const updates = new Map<string, Partial<BackgroundAnalysisJob>>();
+
+      try {
+        await Promise.all(
+          activeJobs.map(async (job) => {
+            try {
+              const status = await apiClient.getJob(job.job_id);
+              if (cancelled) return;
+              const nextStage = status.stage_label || job.stage_label;
+              const nextErr = status.error?.message || null;
+              if (
+                status.status !== job.status ||
+                nextStage !== job.stage_label ||
+                nextErr !== (job.error_message || null)
+              ) {
+                updates.set(job.job_id, {
+                  status: status.status,
+                  stage_label: nextStage,
+                  error_message: nextErr,
+                });
+              }
+              if (status.status === 'completed' || status.status === 'failed') {
+                anyFinished = true;
+              }
+              if (
+                status.status === 'completed' &&
+                !syncedBgIdsRef.current.has(job.analysis_id)
+              ) {
+                syncedBgIdsRef.current.add(job.analysis_id);
+                try {
+                  const detail = await apiClient.getAnalysis(job.analysis_id);
+                  const facetConcepts = {} as Record<FacetKey, string[]>;
+                  for (const fk of FACET_ORDER) {
+                    facetConcepts[fk] = (detail.facets[fk]?.items || []).map((it) => it.concept);
+                  }
+                  const prof = await apiClient.exploreSyncProfile({
+                    user_id: getExploreUserId(),
+                    analysis_id: detail.analysis_id,
+                    title: detail.title,
+                    abstract: detail.abstract,
+                    source: job.source || (job.from === 'explore' ? 'explore_openalex' : 'manuscript'),
+                    extraction_source: detail.provenance?.model_display_name || job.model_key,
+                    facets: facetConcepts,
+                  });
+                  notifyProfileUpdated(prof.paper_count);
+                } catch {
+                  // best-effort profile sync
+                }
+              }
+            } catch {
+              // Job may no longer exist after backend restart
+              if (!cancelled) {
+                updates.set(job.job_id, {
+                  status: 'failed',
+                  stage_label: 'Không tìm thấy tác vụ (server có thể đã khởi động lại)',
+                  error_message: 'Tác vụ không còn tồn tại trên server.',
+                });
+                anyFinished = true;
+              }
+            }
+          })
+        );
+
+        if (!cancelled && updates.size > 0) {
+          setBackgroundAnalyses((prev) =>
+            prev.map((item) => {
+              const patch = updates.get(item.job_id);
+              return patch ? { ...item, ...patch } : item;
+            })
+          );
+        }
+        if (!cancelled && anyFinished) {
+          refreshRuntime();
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const timer = window.setInterval(pollActive, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [hasActiveBgJobs, refreshRuntime]);
 
   const setBaseUrl = useCallback((url: string) => {
     setStoredBaseUrl(url);
@@ -174,6 +383,9 @@ export function SystemProvider({ children }: { children: React.ReactNode }) {
         resetBaseUrl,
         refreshRuntime,
         triggerLoadModel,
+        backgroundAnalyses,
+        trackAnalysisJob,
+        dismissBackgroundAnalysis,
       }}
     >
       {children}

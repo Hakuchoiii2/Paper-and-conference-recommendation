@@ -12,6 +12,8 @@ import type {
   ExploreProfileResponse,
   ExploreProfileSyncRequest,
   ExploreRecommendationsResponse,
+  ExploreSearchIntentProvidersResponse,
+  ExploreSearchIntentResponse,
   ExploreSearchResponse,
   HealthResponse,
   JobResponse,
@@ -21,6 +23,8 @@ import type {
   PaperExplanationResponse,
   PaperRankingResponse,
   RepresentativePapersResponse,
+  RerankAnalysisRequest,
+  RerankAnalysisResponse,
   RuntimeStatus,
 } from '../../types/api';
 
@@ -34,6 +38,7 @@ export interface ApiClient {
   createAnalysis(request: CreateAnalysisRequest): Promise<CreateAnalysisResponse>;
   getJob(jobId: string): Promise<JobResponse>;
   getAnalysis(analysisId: string): Promise<AnalysisDetail>;
+  rerankAnalysis(analysisId: string, request: RerankAnalysisRequest): Promise<RerankAnalysisResponse>;
   getPaperRankings(analysisId: string, topK?: number): Promise<PaperRankingResponse>;
   getConferenceRankings(analysisId: string, topK?: number): Promise<ConferenceRankingResponse>;
   getPaper(paperId: string): Promise<PaperDetail>;
@@ -54,6 +59,8 @@ export interface ApiClient {
     includeExternal?: boolean,
     scope?: 'all' | 'local' | 'external'
   ): Promise<ExploreSearchResponse>;
+  exploreGetSearchIntentProviders(): Promise<ExploreSearchIntentProvidersResponse>;
+  exploreDetectSearchIntent(query: string, provider?: string): Promise<ExploreSearchIntentResponse>;
   explorePreviewPaper(
     paperId: string,
     userId: string
@@ -64,8 +71,8 @@ export interface ApiClient {
   exploreDeleteProfile(userId: string, paperId?: string): Promise<ExploreProfileResponse>;
   exploreGetRecommendations(
     userId: string,
-    embedding?: 'bert-base' | 'tfidf',
-    method?: 'whole_text' | 'equal_facets' | 'weighted_facets',
+    embedding?: 'sbert-mpnet' | 'specter2' | 'tfidf',
+    method?: 'whole_text' | 'equal_facets' | 'weighted_facets' | 'bo4_hybrid',
     topK?: number,
     offset?: number
   ): Promise<ExploreRecommendationsResponse>;

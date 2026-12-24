@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from explore_engine import ExploreEngine
+from intent_router import SearchIntentRouter
 from schemas import (
     AnalysisDetail,
     ConferenceDetail,
@@ -25,6 +26,9 @@ from schemas import (
     ExploreProfileResponse,
     ExploreProfileSyncRequest,
     ExploreRecommendationsResponse,
+    ExploreSearchIntentProvidersResponse,
+    ExploreSearchIntentRequest,
+    ExploreSearchIntentResponse,
     ExploreSearchResponse,
     HealthResponse,
     JobResponse,
@@ -35,6 +39,8 @@ from schemas import (
     PaperExplanationResponse,
     PaperRankingResponse,
     RepresentativePapersResponse,
+    RerankAnalysisRequest,
+    RerankAnalysisResponse,
     RuntimeStatus,
 )
 from service import DemoBackendService
@@ -42,8 +48,8 @@ from service import DemoBackendService
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    # Pre-warm BERT-base-uncased in background at startup so first ranking takes ~0.4s instead of ~80s
-    asyncio.create_task(asyncio.to_thread(service._get_dense_model))
+    # Pre-warm Sentence-BERT (all-mpnet-base-v2) in background at startup for instant dense ranking
+    asyncio.create_task(asyncio.to_thread(service._get_dense_model, "sbert-mpnet"))
     yield
 
 
@@ -58,6 +64,7 @@ app.add_middleware(
 )
 
 service = DemoBackendService()
+intent_router = SearchIntentRouter(demo_dir=Path(__file__).resolve().parent.parent)
 explore_engine = ExploreEngine(
     service=service,
     db_path=service._cfg_path("DEMO_ARTIFACTS_DIR", "../_local/demo_artifacts") / "user_profiles.db",
@@ -129,6 +136,19 @@ def get_analysis(analysis_id: str) -> AnalysisDetail:
             detail=f"Không tìm thấy kết quả {analysis_id} (phiên server có thể đã khởi động lại).",
         )
     return ana
+
+
+@api_v1.post("/analyses/{analysis_id}/rerank", response_model=RerankAnalysisResponse)
+def rerank_analysis(
+    analysis_id: str, req: RerankAnalysisRequest
+) -> RerankAnalysisResponse:
+    res = service.rerank_analysis(analysis_id, req)
+    if not res:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Không tìm thấy kết quả {analysis_id} (phiên server có thể đã khởi động lại).",
+        )
+    return res
 
 
 @api_v1.get("/analyses/{analysis_id}/papers", response_model=PaperRankingResponse)
@@ -222,6 +242,19 @@ async def explore_search(
     )
 
 
+@api_v1.get("/explore/search/intent/providers", response_model=ExploreSearchIntentProvidersResponse)
+def explore_search_intent_providers() -> ExploreSearchIntentProvidersResponse:
+    return ExploreSearchIntentProvidersResponse(**intent_router.list_providers())
+
+
+@api_v1.post("/explore/search/intent", response_model=ExploreSearchIntentResponse)
+async def explore_search_intent(
+    req: ExploreSearchIntentRequest,
+) -> ExploreSearchIntentResponse:
+    result = await asyncio.to_thread(intent_router.detect_intent_sync, req.query, req.provider)
+    return ExploreSearchIntentResponse(**result)
+
+
 @api_v1.get("/explore/papers/{paper_id}")
 def explore_preview_paper(
     paper_id: str,
@@ -262,7 +295,7 @@ def explore_delete_profile(
 @api_v1.get("/explore/recommendations", response_model=ExploreRecommendationsResponse)
 def explore_get_recommendations(
     user_id: str = Query("default_user"),
-    embedding: str = Query("bert-base"),
+    embedding: str = Query("sbert-mpnet"),
     method: str = Query("weighted_facets"),
     top_k: int = Query(18, ge=1, le=60),
     offset: int = Query(0, ge=0),

@@ -1,129 +1,102 @@
-# Chiến lược & Ý tưởng Tối ưu Demo DS300 FacetRec trên Kaggle (GPU T4 x2)
+# Hướng dẫn & Chiến lược Tối ưu Demo DS300 FacetRec trên Kaggle (GPU T4 x2)
 
-Tài liệu này tổng hợp:
-1. Kiểm chứng cơ chế nạp model cục bộ / từ Kaggle Dataset để **không bị lỗi**.
-2. Cách đóng gói trọng số model thành **Kaggle Dataset** để import nhanh (giống cách gắn dataset `adapter` sẵn).
-3. Phân tích bài toán VRAM trên **Kaggle GPU T4 x2 (15GB × 2 = 30GB VRAM + 30GB System RAM)** và các ý tưởng tận dụng tối đa 2 GPU.
+Tài liệu này mô tả chi tiết cách triển khai phiên bản **`feat/demo_v3`** trên **Kaggle GPU T4 x2 (15GB × 2 = 30GB VRAM + 30GB System RAM)**, bao gồm quy trình chạy nhanh nhất bằng notebook [`kaggle_run_demo_hf_v3.ipynb`](kaggle_run_demo_hf_v3.ipynb), cơ chế **Multi-GPU Resident Pool**, và các phương án tối ưu khi demo bảo vệ.
 
 ---
 
-## 1. Suy luận: Đặt model đúng vị trí thì có chạy không lỗi không?
+## 1. Quy trình khuyên dùng: Direct Hugging Face Mode (`kaggle_run_demo_hf_v3.ipynb`)
 
-**Có — sẽ chạy trơn tru và KHÔNG cần tải lại từ Internet**, miễn là thỏa mãn đủ **4 điều kiện** sau:
+Thay vì phải tạo và gắn các Kaggle Dataset Base Models khổng lồ (Part 1 / Part 2), nhánh `feat/demo_v3` tận dụng băng thông máy chủ Kaggle kèm **`HF_XET_HIGH_PERFORMANCE=1` (~500–600 MB/s)** để tải thẳng trọng số vào ổ SSD cục bộ `/tmp/local_models` trong khoảng **2.5–3 phút** (không tốn mạng cá nhân).
 
+### Thiết lập trên Kaggle trước khi chạy
+1. **Notebook options → Accelerator:** Chọn **`GPU T4 x2`** (2 × 15GB = 30GB VRAM).
+2. **Notebook options → Internet:** Bật **`ON`** *(bắt buộc)*.
+3. **Add Input → Datasets:** Chỉ cần gắn **duy nhất 1 Dataset** chứa 5 LoRA Adapter (`Qwen4B`, `Qwen8B`, `Qwen14B`, `Llama8B`, `Gemma9B`).
+4. **Add-ons → Secrets** *(khai báo trong Kaggle Secrets, không hardcode vào notebook)*:
+   - **`HF_TOKEN`** *(tùy chọn)*: dùng để tải 2 model gated `Llama-3.1-8B-Instruct` và `Gemma-2-9B-IT`. Nếu bỏ qua, notebook tự động chuyển sang nạp 3 model mở (`Qwen3-4B`, `Qwen3-8B`, `Qwen3-14B`).
+   - **`OPENALEX_API_KEY`** *(khuyên dùng — miễn phí tại https://openalex.org/settings/api)*: tránh lỗi `HTTP 429` do dùng chung IP máy chủ Kaggle khi tìm kiếm bài mới trên OpenAlex *(backend cũng đã có sẵn cơ chế tự fallback sang arXiv API)*.
+   - **`GEMINI_API_KEY`** *(khuyên dùng — Google AI Studio)*: bật **AI Search Intent Router** tự động nhận diện facet mục tiêu từ câu tìm kiếm (hỗ trợ nhiều key cách nhau bằng dấu phẩy `key1,key2`).
+   - **`AWS_BEARER_TOKEN_BEDROCK`** & **`AWS_REGION`** *(tùy chọn dự phòng, mặc định `us-east-1`)*: dùng **Claude Haiku 4.5 / DeepSeek** trên AWS Bedrock khi Gemini hết quota hoặc khi chọn trực tiếp trên giao diện.
+
+### Các thành phần được tải & chuẩn bị tự động
+- **Mã nguồn:** Clone nhánh `feat/demo_v3` vào `/tmp/ds300_demo`.
+- **5 Base LLM + 2 Dense Encoder:**
+  - `Qwen/Qwen3-4B`, `Qwen/Qwen3-8B`, `Qwen/Qwen3-14B`, `meta-llama/Llama-3.1-8B-Instruct`, `google/gemma-2-9b-it`
+  - `sentence-transformers/all-mpnet-base-v2` (Sentence-BERT, 768d)
+  - `allenai/specter2_base` (SPECTER2, 768d)
+- **Artifacts & Frontend:** Chạy `build_demo_artifacts.py`, build tĩnh React (`npm run build`), khởi chạy FastAPI trên cổng `8000` và mở link HTTPS công khai bằng Cloudflare Tunnel (`pycloudflared`).
+
+---
+
+## 2. Phương án thay thế: Đóng gói Base Models thành Kaggle Dataset (Chạy Offline nhanh)
+
+Nếu muốn khởi động lại nhiều phiên mà không cần tải lại từ Hugging Face (hoặc không muốn dùng `HF_TOKEN` mỗi lần demo), bạn có thể đóng gói các thư mục snapshot trọng số thành Kaggle Dataset rồi trỏ các biến môi trường `BASE_MODEL_*` vào `/kaggle/input/...`.
+
+### 4 điều kiện để nạp từ `/kaggle/input` không bị lỗi
 1. **Trỏ đúng thư mục Snapshot phẳng (có `config.json` nằm trực tiếp bên trong):**
-   - Trong `model_runner.py`, hàm `_resolve_base_model_name()` đọc biến môi trường `BASE_MODEL_QWEN4B`, `BASE_MODEL_QWEN8B`, `BASE_MODEL_QWEN14B`, `BASE_MODEL_LLAMA8B`, `BASE_MODEL_GEMMA9B`.
-   - Khi biến môi trường là một đường dẫn thư mục tồn tại trên đĩa (ví dụ `/kaggle/input/qwen3-4b-weights/`), `transformers` sẽ nạp thẳng từ đĩa và **bỏ qua hoàn toàn bước kiểm tra `HF_TOKEN`** (kể cả với `Llama-3.1-8B` và `Gemma-2-9B` vốn là gated model trên Hugging Face).
-   - **Lưu ý bẫy hay gặp:** Nếu bạn upload cả thư mục cache Hugging Face (`hub/models--Qwen--Qwen3-4B/snapshots/<hash>/...`), bạn phải trỏ sâu vào tới đúng thư mục `<hash>` (nơi chứa `config.json` và `*.safetensors`), **không** trỏ vào thư mục `hub/` vì `/kaggle/input` là **read-only** — `huggingface_hub` sẽ báo lỗi quyền ghi khi cố tạo file `.lock` trong `/kaggle/input`.
-
-2. **Đủ LoRA Adapter tương ứng trong `ADAPTER_ROOT`:**
-   - Thư mục `ADAPTER_ROOT` cần có các thư mục con `Qwen4B`, `Qwen8B`, `Qwen14B`, `Llama8B`, `Gemma9B`, mỗi thư mục chứa `adapter_config.json` và `adapter_model.safetensors`.
-
-3. **Đủ GPU VRAM thực tế:**
-   - Backend hiện đã bỏ hard-code và tự kiểm tra tổng VRAM qua `ModelRunnerManager.is_local_runnable()`.
-   - Máy local 4GB chỉ mở khóa `Qwen3-4B`; Kaggle T4 (15GB) mở khóa tới 8B–9B; Kaggle **T4 x2 (30GB)** tự động mở khóa **5/5 model**.
-
-4. **Embedding model (`bert-base-uncased`):**
-   - Code hiện dùng `BERT_MODEL_PATH` (không còn dùng BGE-small). Có thể gói luôn thư mục `bert-base-uncased` (~440MB) vào Dataset để khởi động offline 100%.
-
----
-
-## 2. Ý tưởng lưu trọng số Model thành Kaggle Dataset (Không phải tải lại mỗi phiên)
-
-Thay vì mỗi lần mở Kaggle phải đợi tải 15–35GB từ Hugging Face vào `/tmp/hf_cache` (tốn 5–10 phút và dễ đầy ổ `/tmp`), bạn tạo Dataset 1 lần duy nhất:
-
-### Cấu trúc Dataset khuyến nghị (Snapshot phẳng — sạch & nhanh nhất)
-Bạn có thể tạo 1 Dataset lớn (hoặc tách mỗi model 1 Dataset để dễ gắn/gỡ theo nhu cầu):
+   - Hàm `_resolve_base_model_name()` trong `model_runner.py` đọc `BASE_MODEL_QWEN4B`, `BASE_MODEL_QWEN8B`, `BASE_MODEL_QWEN14B`, `BASE_MODEL_LLAMA8B`, `BASE_MODEL_GEMMA9B`.
+   - Khi biến môi trường trỏ tới thư mục tồn tại trên đĩa, `transformers` nạp thẳng `local_files_only=True` và bỏ qua bước kiểm tra `HF_TOKEN`.
+   - **Tránh bẫy read-only:** Không trỏ vào thư mục `hub/` gốc của Hugging Face Cache trong `/kaggle/input` (vì phân vùng này là read-only, `huggingface_hub` sẽ lỗi khi tạo file `.lock`); hãy trỏ sâu tới đúng thư mục snapshot chứa `config.json` và `*.safetensors`.
+2. **Đủ 5 LoRA Adapter trong `ADAPTER_ROOT`:** `Qwen4B`, `Qwen8B`, `Qwen14B`, `Llama8B`, `Gemma9B` (mỗi thư mục có `adapter_config.json` và `adapter_model.safetensors`).
+3. **Dense Encoders (`SBERT_MODEL_PATH` & `SPECTER2_MODEL_PATH`):** Có thể gói kèm `all-mpnet-base-v2` (~420MB) và `specter2_base` (~440MB) vào Dataset để khởi động offline 100%.
+4. **Tự động kiểm tra VRAM:** `ModelRunnerManager.is_local_runnable()` tự đọc tổng VRAM thực tế — local 4GB chỉ mở `Qwen3-4B`, Kaggle T4 x2 (30GB) tự động mở khóa **5/5 model**.
 
 ```text
 /kaggle/input/ds300-base-models/
-├── Qwen3-4B/                # chứa config.json, model-*.safetensors, tokenizer.json...
-├── Qwen3-8B/                # chứa config.json, model-*.safetensors, tokenizer.json...
-├── Qwen3-14B/               # chứa config.json, model-*.safetensors, tokenizer.json...
-├── Llama-3.1-8B-Instruct/   # chứa config.json, model-*.safetensors, tokenizer.json...
-├── Gemma-2-9B-IT/           # chứa config.json, model-*.safetensors, tokenizer.json...
-└── bert-base-uncased/       # chứa modules.json, config.json, model.safetensors...
+├── Qwen3-4B/                # config.json, model-*.safetensors, tokenizer.json...
+├── Qwen3-8B/
+├── Qwen3-14B/
+├── Llama-3.1-8B-Instruct/
+├── Gemma-2-9B-IT/
+├── all-mpnet-base-v2/       # modules.json, config.json, model.safetensors...
+└── specter2_base/           # config.json, model.safetensors...
 ```
-
-### Lợi ích
-- **Khởi động cực nhanh:** Không tốn băng thông mạng, không cần `HF_TOKEN` cho Llama/Gemma khi demo.
-- **Không tốn dung lượng `/tmp` (chỉ có ~19–57GB tùy phiên):** Toàn bộ trọng số nằm trên phân vùng `/kaggle/input` (read-only, không tính vào dung lượng `/tmp` hay `/kaggle/working`).
-- **Tận dụng Kaggle Models có sẵn:** Với các model phổ biến (như `Qwen3`, `Llama-3.1`, `Gemma-2`), Kaggle Models đôi khi đã host sẵn — chỉ cần bấm **Add Input → Models** và trỏ `BASE_MODEL_OVERRIDES` trong `kaggle_run_demo.ipynb` vào đường dẫn `/kaggle/input/...` tương ứng.
 
 ---
 
-## 3. Bài toán VRAM trên Kaggle T4 x2 (15GB × 2 = 30GB): Có load hết 5 model cùng lúc không?
+## 3. Phân bổ VRAM trên Kaggle T4 x2 (15GB × 2 = 30GB)
 
-### Bảng ước tính VRAM thực tế (lượng tử hóa 4-bit NF4 + LoRA + KV-Cache)
+### Bảng ước tính VRAM thực tế (4-bit NF4 + LoRA + KV-Cache)
 
-| Model | Tham số | VRAM 4-bit NF4 (Weights) | VRAM FP16 (Full/Half) | + KV-Cache khi sinh JSON (~1024 tok) |
+| Model | Tham số | VRAM 4-bit NF4 (Weights) | VRAM FP16 | + KV-Cache khi sinh JSON (~1024 tok) |
 |---|---|---|---|---|
 | `Qwen3-4B` | 4B | ~3.0 GB | ~8.2 GB | +0.5 GB |
 | `Qwen3-8B` | 8B | ~5.6 GB | ~16.2 GB | +0.8 GB |
 | `Llama3.1-8B` | 8B | ~5.6 GB | ~16.2 GB | +0.8 GB |
 | `Gemma2-9B` | 9B | ~6.4 GB | ~18.5 GB | +1.0 GB |
 | `Qwen3-14B` | 14B | ~9.6 GB | ~28.5 GB | +1.2 GB |
-| `BERT-base-uncased` | 110M | — | ~0.5 GB | ~0.1 GB |
+| `Sentence-BERT (all-mpnet-base-v2)` | 110M | — | ~0.45 GB | ~0.1 GB |
+| `SPECTER2 (specter2_base)` | 110M | — | ~0.44 GB | ~0.1 GB |
 | **Tổng 5 LLM (4-bit)** | — | **~30.2 GB** | **~87.6 GB** | **+1.5 GB (khi chạy)** |
 
-### Kết luận & Phương án ĐÃ CHỐT (Đã tích hợp trực tiếp vào Backend, Frontend & Notebook)
-- **Không nên load cả 5 model vào VRAM cùng lúc** trên T4 x2 (15GB × 2 = 30GB), vì tổng riêng weights 4-bit đã ~30.2GB, cộng thêm CUDA context (~0.5GB/GPU) và KV-Cache khi generate chắc chắn gây **OOM (Out of Memory)**.
-- **Phương án đã chốt — 4 Model Thường Trú (Chuyển đổi 0 giây cho 4/5 model):**
-  - **GPU 0 (15GB):** `Qwen3-4B` (~3.0GB) + `Qwen3-8B` (~5.6GB) + `BERT-base-uncased` (~0.5GB) ≈ **9.1 GB / 15 GB**.
+### Cấu hình đã chốt trong Backend, Frontend & `kaggle_run_demo_hf_v3.ipynb`
+- **Không nạp cả 5 LLM vào VRAM cùng lúc** vì riêng trọng số 4-bit đã ~30.2GB, cộng CUDA context (~0.5GB/GPU) và KV-Cache sẽ gây OOM.
+- **4 LLM thường trú (Chuyển đổi 0 giây cho 4/5 model):**
+  - **GPU 0 (15GB):** `Qwen3-4B` (~3.0GB) + `Qwen3-8B` (~5.6GB) + `Sentence-BERT all-mpnet-base-v2` (~0.45GB) ≈ **9.1 GB / 15 GB** (dư ~5.9GB cho KV-Cache và `SPECTER2` khi bật).
   - **GPU 1 (15GB):** `Llama3.1-8B` (~5.6GB) + `Gemma2-9B` (~6.4GB) ≈ **12.0 GB / 15 GB**.
-  - **Khi gọi `Qwen3-14B` (~9.6GB):** Backend tự động giải phóng model ít dùng nhất (**LRU**) trên **GPU 1** cho đến khi đủ VRAM trống rồi nạp `Qwen3-14B` — **GPU 0 (`Qwen3-4B` + `Qwen3-8B`) luôn giữ nguyên không bị ảnh hưởng**.
-- **Hiển thị rõ ràng 3 trạng thái trong ngăn Hệ thống (`SystemDrawer`):**
-  - 🟢 **`Đang dùng • GPU X`**: Model đang active hiện tại.
-  - 🔵 **`Sẵn sàng (0s) • GPU X`**: Đã nạp sẵn trong VRAM, bấm nút **"Chuyển nhanh sang `<Model>` (0s)"** là đổi tức thì.
-  - ⚪ **`Chưa nạp`**: Nằm ngoài VRAM, bấm nạp sẽ hiển thị thông báo rõ cơ chế tự giải phóng LRU trên GPU mục tiêu nếu cần.
-
-*(Ghi chú: Nếu chưa có `HF_TOKEN` và chưa gắn Dataset cho Llama/Gemma, chỉ cần đổi `PRELOAD_MODELS = ["Qwen3-4B", "Qwen3-8B", "Qwen3-14B"]` ở Cell 1.)*
-
----
-
-## 4. Các ý tưởng tận dụng tối đa GPU Kaggle T4 x2
-
-### Ý tưởng 1: Multi-GPU Resident Pool + LRU Eviction (Chuyển đổi model 0 giây)
-- Giữ sẵn 3–4 model phổ biến nhất trong `_model_pool` trên GPU 0 và GPU 1 (đã tích hợp sẵn trong `kaggle_run_demo.ipynb`).
-- Khi người dùng chuyển qua lại giữa các model đang thường trú trên Web UI → **mất 0.0 giây** (chỉ đổi con trỏ `self.model`, không unload/reload).
-- Khi người dùng bấm nạp model thứ 4 hoặc 5 chưa có trong pool → tự động giải phóng model ít dùng nhất (LRU) **trên đúng GPU đó** rồi nạp model mới, các model ở GPU còn lại vẫn giữ nguyên.
-
-### Ý tưởng 2: Chế độ "Full FP16 Speed Boost" cho 1–2 model chủ lực (Tăng tốc độ sinh 2×–3×)
-- **Bản chất phần cứng T4:** NVIDIA T4 có **Tensor Core FP16 rất nhanh**, trong khi `bitsandbytes` 4-bit NF4 phải giải nén (dequantize) từng lớp ngay lúc chạy nên tốc độ tokens/giây thường chậm hơn FP16 khoảng **2×–3×** (đặc biệt khi batch_size = 1).
-- **Cách tận dụng T4 x2:**
-  - **GPU 0 (15GB):** Nạp **`Qwen3-4B` ở chế độ FP16 thuần (`LOAD_IN_4BIT=false`, ~8.2GB VRAM)** → suy luận siêu nhanh (chỉ ~1.5–3 giây/bài báo thay vì 5–8 giây như 4-bit), dùng làm extractor mặc định cho luồng Tra cứu OpenAlex & Manuscript!
-  - **GPU 1 (15GB):** Giữ **`Qwen3-14B` (4-bit, ~9.6GB)** hoặc **`Qwen3-8B` (4-bit, ~5.6GB)** để phục vụ khi người dùng cần đối chứng độ chính xác với model lớn.
-- Có thể cấu hình theo từng model: `MODEL_PRECISION = {"Qwen3-4B": "fp16", "Qwen3-8B": "4bit", "Qwen3-14B": "4bit"}`.
-
-### Ý tưởng 3: Chạy song song thật sự 2 GPU cho trang "So sánh extractor" (Giảm 50% thời gian)
-- Hiện tại, tính năng **So sánh extractor** chạy tuần tự từng model một.
-- Với T4 x2, khi người dùng so sánh 2 model nằm trên 2 GPU khác nhau (ví dụ `Qwen3-4B` ở GPU 0 vs `Qwen3-14B` hoặc `Llama3.1-8B` ở GPU 1):
-  - Backend có thể dispatch 2 thread chạy **`model_a.generate()` trên GPU 0** và **`model_b.generate()` trên GPU 1 cùng lúc** (dùng `torch.cuda.device(gpu_id)`).
-  - Thời gian so sánh 2 model giảm từ `T1 + T2` xuống chỉ còn `max(T1, T2)` (~giảm 40–50% thời gian chờ khi demo live!).
-
-### Ý tưởng 4: Lưu bản Pre-quantized (AWQ / GPTQ / 4-bit) trong Kaggle Dataset
-- Nếu lưu bản gốc FP16 của cả 5 model vào Kaggle Dataset, tổng dung lượng sẽ lên tới ~85GB.
-- Nếu lượng tử hóa trước (ví dụ dùng bản `AWQ` / `GPTQ` hoặc lưu checkpoint 4-bit) rồi đẩy lên Dataset:
-  - Dung lượng Dataset giảm từ ~85GB xuống chỉ còn **~25–30GB** (gọn trong 1–2 Dataset).
-  - Tốc độ nạp từ đĩa lên GPU nhanh gấp **2–3×** vì không phải đọc trọng số FP16 rồi lượng tử hóa lại bằng `bitsandbytes` lúc khởi động.
-
-### Ý tưởng 5: Tận dụng 30GB System RAM của Kaggle làm tầng đệm (CPU Warm Cache)
-- Kaggle cung cấp ~30GB RAM hệ thống (CPU RAM).
-- Khi phải đổi sang model thứ 4/5 không nằm trong GPU Pool:
-  - Nếu trọng số đã được đọc qua 1 lần từ `/kaggle/input`, Linux Page Cache tự động giữ các file `.safetensors` trên RAM, nên lần swap sau chỉ mất ~6–10 giây thay vì 30–40 giây.
-  - Có thể thêm bước đọc trước (warm-read) nhẹ hoặc giữ **state_dict / model thứ 4 trên CPU RAM** (offload từ GPU sang CPU thay vì `del` hoàn toàn), giúp chuyển qua lại GPU ↔ CPU nhanh hơn đọc lại từ đĩa. *(Lưu ý: chỉ offload tối đa 1–2 model 4-bit ~6GB để không tràn 30GB RAM.)*
-
-### Ý tưởng 6: Tách `BERT-base-uncased` lên GPU để Ranking siêu nhanh (~50ms)
-- Trên máy local 4GB VRAM, `service.py` cố tình đẩy `BERT-base-uncased` về CPU để nhường VRAM cho Qwen3-4B.
-- Trên Kaggle T4 x2 (dư rất nhiều VRAM trên GPU 0), giữ `BERT-base-uncased` (~0.5GB) trực tiếp trên **GPU 0** giúp encode bài mới từ OpenAlex hoặc Manuscript gần như tức thì (~30–50ms thay vì ~300–500ms trên CPU).
+  - **Khi chọn `Qwen3-14B` (~9.6GB):** Trọng số đã nằm sẵn trên SSD `/tmp/local_models`; backend tự động giải phóng model ít dùng nhất (**LRU**) trên **GPU 1** rồi nạp `Qwen3-14B` (~15–20 giây), **GPU 0 (`Qwen3-4B` + `Qwen3-8B`) vẫn giữ nguyên không bị ảnh hưởng**.
+- **An toàn đa luồng & khóa từng GPU (`model_runner.py` & `service.py`):**
+  - Mỗi GPU có lock riêng (`_gpu_locks[gpu_id]`): cấm suy luận trên GPU đang nạp model, nhưng vẫn cho phép chạy model ở GPU còn lại.
+  - Khóa `HF_IMPORT_LOCK` đồng bộ quá trình import `transformers` / `sentence_transformers` giữa luồng warmup `sbert-mpnet` lúc khởi động và luồng `load_model`.
+- **Hiển thị 3 trạng thái trong ngăn Hệ thống (`SystemDrawer`):**
+  - 🟢 **`Đang dùng • GPU X`**: Model đang active.
+  - 🔵 **`Sẵn sàng (0s) • GPU X`**: Đã thường trú trong VRAM, đổi sang tức thì không cần nạp lại.
+  - ⚪ **`Chưa nạp`**: Nằm ngoài VRAM, bấm nạp sẽ tự giải phóng LRU trên GPU đích nếu thiếu bộ nhớ.
 
 ---
 
-## 5. Bảng chọn nhanh cấu hình theo kịch bản sử dụng
+## 4. Bảng chọn nhanh cấu hình theo kịch bản sử dụng
 
-| Kịch bản | Cấu hình GPU 0 (15GB) | Cấu hình GPU 1 (15GB) | Ưu điểm nổi bật |
+| Kịch bản | GPU 0 (15GB) | GPU 1 (15GB) | Phù hợp khi |
 |---|---|---|---|
-| **Demo bảo vệ đồ án (Nhanh + Ấn tượng)** | `Qwen3-4B` (**FP16**, ~8.2GB) + `BERT` (~0.5GB) | `Qwen3-14B` (4-bit, ~9.6GB) | Phản hồi mặc định siêu nhanh 2–3s; chuyển sang 14B mất 0s |
-| **Demo đa dạng 3 model Qwen** *(Mặc định trong notebook)* | `Qwen3-4B` (4-bit) + `Qwen3-8B` (4-bit) + `BERT` | `Qwen3-14B` (4-bit) | 3 kích cỡ 4B/8B/14B luôn thường trú, đổi model 0s |
-| **Demo so sánh 3 họ model (Qwen / Llama / Gemma)** | `Qwen3-4B` (4-bit) + `Qwen3-8B` (4-bit) + `BERT` | `Llama3.1-8B` (4-bit) + `Gemma2-9B` (4-bit) | Cả 4 model thường trú cùng lúc, so sánh 2 GPU song song |
-| **Chạy offline 100% không cần tải lại** | Gắn Dataset `adapter` + Dataset `base-models` | Tự động trỏ `BASE_MODEL_*` vào `/kaggle/input/...` | Khởi động < 2 phút, không cần `HF_TOKEN`, không sợ lỗi mạng |
+| **Mặc định đa dạng 4 họ/cỡ model** *(trong `kaggle_run_demo_hf_v3.ipynb`)* | `Qwen3-4B` + `Qwen3-8B` + `SBERT` | `Llama3.1-8B` + `Gemma2-9B` | Demo bảo vệ & So sánh trực tiếp 4 LLM đổi 0 giây; nạp thêm `Qwen3-14B` khi cần |
+| **Không dùng `HF_TOKEN` (3 model Qwen)** | `Qwen3-4B` + `Qwen3-8B` + `SBERT` | `Qwen3-14B` | Không cần token gated model, cả 3 cỡ 4B/8B/14B thường trú 0 giây |
+| **Ưu tiên tốc độ FP16 cho Qwen3-4B** | `Qwen3-4B` (**FP16**, ~8.2GB) + `SBERT` | `Qwen3-14B` (4-bit, ~9.6GB) | Phản hồi OpenAlex/Manuscript nhanh ~2–3s/bài nhờ Tensor Core FP16 của T4 |
+
+---
+
+## 5. Ý tưởng mở rộng (Roadmap tối ưu thêm)
+
+1. **Chạy song song 2 GPU ở trang So sánh Extractor (`ComparePage`):** Khi so sánh 2 model nằm trên 2 GPU khác nhau (ví dụ `Qwen3-4B` ở GPU 0 vs `Llama3.1-8B` ở GPU 1), có thể dispatch 2 thread chạy song song để giảm ~40–50% thời gian chờ.
+2. **Pre-quantized Checkpoint (AWQ / GPTQ / 4-bit):** Giảm dung lượng lưu trữ khi đóng gói Dataset từ ~85GB xuống ~25–30GB và tăng tốc độ nạp từ đĩa lên GPU 2–3×.
+3. **CPU Warm Offload (30GB System RAM):** Khi swap model thứ 5, offload tạm model bị evict sang CPU RAM thay vì xóa hoàn toàn để giảm thời gian chuyển lại.

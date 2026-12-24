@@ -129,9 +129,6 @@ export function ConferenceDetailPage() {
                   <span className="rounded-md bg-indigo-100 px-2.5 py-0.5 text-xs font-bold text-indigo-800">
                     {conference.acronym}
                   </span>
-                  <span className="text-xs text-slate-500">
-                    {conference.profile_built_from}
-                  </span>
                 </div>
                 <h1 className="text-xl font-bold text-slate-900">{conference.name}</h1>
               </div>
@@ -210,51 +207,59 @@ export function ConferenceDetailPage() {
             </div>
           </section>
 
-          {/* 5-Facet Profile Alignment */}
-          <section className="space-y-3">
-            <h2 className="text-base font-bold text-slate-900">
-              Giải thích đóng góp theo 5 Facet
-            </h2>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {explanation.facet_scores.map((fs) => (
-                <div
-                  key={fs.facet}
-                  className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5"
-                >
-                  <div className="flex items-center justify-between">
-                    <FacetBadge facet={fs.facet} />
-                    <div className="text-xs text-slate-600">
-                      Tương đồng:{' '}
-                      <strong>
-                        {fs.similarity_score != null ? fs.similarity_score.toFixed(3) : 'N/A'}
-                      </strong>{' '}
-                      • Đóng góp:{' '}
-                      <strong className="text-indigo-700">
-                        {fs.contribution_score != null ? fs.contribution_score.toFixed(4) : 'N/A'}
-                      </strong>
+          {/* 5-Facet Neighbor Alignment (shown only for facet-based conference methods) */}
+          {explanation.facet_scores.length > 0 && (
+            <section className="space-y-3">
+              <h2 className="text-base font-bold text-slate-900">
+                Giải thích đóng góp theo 5 Facet (từ các bài láng giềng)
+              </h2>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {explanation.facet_scores.map((fs) => (
+                  <div
+                    key={fs.facet}
+                    className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between">
+                      <FacetBadge facet={fs.facet} />
+                      <div className="text-xs text-slate-600">
+                        Tương đồng TB:{' '}
+                        <strong>
+                          {fs.similarity_score != null ? fs.similarity_score.toFixed(3) : 'N/A'}
+                        </strong>{' '}
+                        • Đóng góp:{' '}
+                        <strong className="text-indigo-700">
+                          {fs.contribution_score != null ? fs.contribution_score.toFixed(4) : 'N/A'}
+                        </strong>
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="text-xs space-y-1.5">
-                    <div>
-                      <span className="font-semibold text-slate-700">Manuscript: </span>
-                      {fs.query_concepts.length > 0 ? (
-                        <span className="text-slate-600">
-                          {fs.query_concepts.map((c) => c.concept).join('; ')}
+                    <div className="text-xs space-y-1.5">
+                      <div>
+                        <span className="font-semibold text-slate-700">Manuscript: </span>
+                        {fs.query_concepts.length > 0 ? (
+                          <span className="text-slate-600">
+                            {fs.query_concepts.map((c) => c.concept).join('; ')}
+                          </span>
+                        ) : (
+                          <span className="italic text-slate-400">Trống</span>
+                        )}
+                      </div>
+                      <div>
+                        <span className="font-semibold text-slate-700">
+                          Khái niệm từ các bài láng giềng {conference.acronym}:{' '}
                         </span>
-                      ) : (
-                        <span className="italic text-slate-400">Trống</span>
-                      )}
-                    </div>
-                    <div>
-                      <span className="font-semibold text-slate-700">Từ khóa hồ sơ {conference.acronym}: </span>
-                      <span className="text-slate-600">{fs.profile_keywords.join(', ')}</span>
+                        {fs.profile_keywords.length > 0 ? (
+                          <span className="text-slate-600">{fs.profile_keywords.join(', ')}</span>
+                        ) : (
+                          <span className="italic text-slate-400">Không có khái niệm tương ứng</span>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
-            </div>
-          </section>
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* Representative Historical Papers */}
           {repPapers && (
@@ -298,7 +303,12 @@ export function ConferenceDetailPage() {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2.5">
+                        {rp.similarity_score != null && (
+                          <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                            Tương đồng: {rp.similarity_score.toFixed(3)}
+                          </span>
+                        )}
                         {rp.in_corpus ? (
                           <Link
                             to={`/analyses/${encodeURIComponent(analysisId)}/papers/${encodeURIComponent(rp.paper_id)}?${returnQuery}`}
@@ -321,11 +331,13 @@ export function ConferenceDetailPage() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {rp.supporting_facets.map((f) => (
-                        <FacetBadge key={f} facet={f} compact />
-                      ))}
-                    </div>
+                    {rp.supporting_facets.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {rp.supporting_facets.map((f) => (
+                          <FacetBadge key={f} facet={f} compact />
+                        ))}
+                      </div>
+                    )}
 
                     {rp.evidences.map((ev, idx) => (
                       <div

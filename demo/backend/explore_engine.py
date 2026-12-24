@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import math
+import os
 import re
 import sqlite3
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,24 +33,18 @@ from schemas import (
     FacetKey,
 )
 from service import (
-    CONF_GATE_KAPPA,
-    CONF_GATE_TAU,
-    CONF_KNN_K,
-    CONF_SOLUTION_WEIGHTS,
+    BO4_CONFIG_BY_EMB,
+    CONF_FACET_FIRST_TOP_M,
+    CONF_SOFTMAX_K,
+    CONF_SOFTMAX_TAU,
+    CONF_VENUE_ALIGNED_WEIGHTS,
+    FIXED_WEIGHTS,
     build_tfidf_vector,
-    sigmoid,
+    normalize_embedding_model,
 )
 
 FACETS: List[FacetKey] = ["problem", "task", "method", "dataset", "contribution"]
 FIELDS: List[str] = ["whole_text", *FACETS]
-
-FIXED_WEIGHTS: Dict[FacetKey, float] = {
-    "problem": 0.40,
-    "task": 0.20,
-    "method": 0.20,
-    "dataset": 0.10,
-    "contribution": 0.10,
-}
 
 
 def reconstruct_openalex_abstract(inverted_index: Optional[Dict[str, List[int]]]) -> str:
@@ -90,8 +88,8 @@ def _unpack_vectors(blob: Optional[bytes], dim: int = 768) -> Dict[str, np.ndarr
 class ExploreEngine:
     """Shopee-style Hybrid Paper Search + 5-Facet Mean-Vector User Profile Engine.
 
-    Syncs 100% with data/exp_b/ranking:
-    - Encoders: google-bert/bert-base-uncased (768d, mean pooling, L2-normalized) + TF-IDF baseline
+    Syncs 100% with data/exp_b/multifacet_v1:
+    - Encoders: Sentence-BERT all-mpnet-base-v2 (768d, default), SPECTER2 (768d), and TF-IDF baseline
     - PRESENT-facet masking for both mean user profile and normalized cosine aggregation
     - Persistent SQLite storage for cached external papers and per-user reading profiles
     """
@@ -104,18 +102,100 @@ class ExploreEngine:
         if self.service.corpus_dense.get("whole_text") is not None:
             self.dim = int(self.service.corpus_dense["whole_text"].shape[1])
 
-        # Precompute lowercase title index for instant local search
+        # Precompute lowercase title index and O(1) KB lookup tables
         self._pid_to_idx: Dict[str, int] = {
             pid: i for i, pid in enumerate(self.service.corpus_pids)
         }
+        self._title_to_pid: Dict[str, str] = {}
         self._local_search_index: List[Tuple[str, str, set[str], Optional[int]]] = []
         for pid in self.service.corpus_pids:
             p = self.service.papers[pid]
             t_low = p.title.strip().lower()
+            if t_low and t_low not in self._title_to_pid:
+                self._title_to_pid[t_low] = pid
             toks = set(_tokenize_simple(f"{p.title} {p.venue or ''}"))
             self._local_search_index.append((pid, t_low, toks, p.year))
 
+        # In-memory cache for encoded non-KB profile papers: (emb_key, cache_key) -> (vecs, masks)
+        self._ext_vec_cache: Dict[
+            Tuple[str, str], Tuple[Dict[str, np.ndarray], Dict[str, bool]]
+        ] = {}
+        # In-memory TTL cache for external search (OpenAlex / arXiv): q_low -> (ts, items, warning)
+        self._ext_search_cache: Dict[
+            str, Tuple[float, List[ExplorePaperItem], Optional[str]]
+        ] = {}
+
+        # Precompute deterministic Cold-Start order:
+        # 1) Facet completeness (5/5 facets first) + Recency (newer year first)
+        # 2) Round-robin across real conferences (excluding dataset-source tags like CSFCUBE/SCIFACT)
+        #    for broad topic/venue exploration on page 1, followed by remaining corpus papers.
+        self._cold_start_pids: List[str] = self._build_cold_start_order()
+
         self._init_db()
+
+    def _build_cold_start_order(self) -> List[str]:
+        non_venue_tags = {"", "CSFCUBE", "SCIFACT"}
+        venue_buckets: Dict[str, List[Tuple[int, int, str]]] = {}
+        other_papers: List[Tuple[int, int, str]] = []
+
+        for pid in self.service.corpus_pids:
+            p = self.service.papers[pid]
+            pf = self.service.paper_facets.get(pid, {})
+            facet_count = sum(1 for f in FACETS if pf.get(f))
+            year = int(p.year) if isinstance(p.year, int) else 0
+            raw_venue = (p.venue or "").strip()
+            entry = (facet_count, year, pid)
+            if raw_venue.upper() not in non_venue_tags:
+                venue_buckets.setdefault(raw_venue, []).append(entry)
+            else:
+                other_papers.append(entry)
+
+        for entries in venue_buckets.values():
+            entries.sort(key=lambda x: (-x[0], -x[1], x[2]))
+
+        ordered_venues = sorted(
+            venue_buckets.keys(),
+            key=lambda v: (
+                -venue_buckets[v][0][0],
+                -venue_buckets[v][0][1],
+                -len(venue_buckets[v]),
+                v,
+            ),
+        )
+
+        ordered_pids: List[str] = []
+        round_idx = 0
+        while True:
+            added_in_round = False
+            for v in ordered_venues:
+                bucket = venue_buckets[v]
+                if round_idx < len(bucket):
+                    ordered_pids.append(bucket[round_idx][2])
+                    added_in_round = True
+            if not added_in_round:
+                break
+            round_idx += 1
+
+        other_papers.sort(key=lambda x: (-x[0], -x[1], x[2]))
+        ordered_pids.extend(pid for _, _, pid in other_papers)
+        return ordered_pids
+
+    def _resolve_kb_pid(self, paper_id: Optional[str], title: Optional[str] = None) -> Optional[str]:
+        """Resolve a profile/analysis paper_id or title to a canonical Local KB paper_id (PXXXXXX)."""
+        pid = (paper_id or "").strip()
+        if pid in self._pid_to_idx:
+            return pid
+        if pid.upper() in self._pid_to_idx:
+            return pid.upper()
+        m = re.match(r"^ana_(?:kb|pre_ex)_(p\d+)(?:_|$)", pid, flags=re.IGNORECASE)
+        if m:
+            cand = m.group(1).upper()
+            if cand in self._pid_to_idx:
+                return cand
+        t_low = (title or "").strip().lower()
+        if t_low and t_low in self._title_to_pid:
+            return self._title_to_pid[t_low]
+        return None
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=15.0)
@@ -173,6 +253,94 @@ class ExploreEngine:
             }
             if "analysis_id" not in cols:
                 conn.execute("ALTER TABLE profile_interactions ADD COLUMN analysis_id TEXT")
+            # Persistent per-encoder vector store for external (non-KB) papers.
+            # Flag is_external=1 marks papers outside the 4,210 standardized KB corpus:
+            # they are used only to build user profiles and NEVER recommended as candidates.
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS external_paper_vectors (
+                    paper_id TEXT NOT NULL,
+                    emb_key TEXT NOT NULL,
+                    is_external INTEGER NOT NULL DEFAULT 1,
+                    content_hash TEXT NOT NULL,
+                    vecs_blob BLOB NOT NULL,
+                    masks_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (paper_id, emb_key)
+                )
+                """
+            )
+            conn.commit()
+
+    @staticmethod
+    def _external_content_hash(
+        title: str, abstract: str, facets_map: Dict[str, Any]
+    ) -> str:
+        payload = json.dumps(
+            {
+                "t": (title or "").strip(),
+                "a": (abstract or "").strip(),
+                "f": {
+                    f: [str(x).strip() for x in (facets_map.get(f) or []) if str(x).strip()]
+                    for f in FACETS
+                },
+            },
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+
+    def _load_external_vectors_db(
+        self, emb_key: str, paper_ids: List[str]
+    ) -> Dict[str, Tuple[str, Dict[str, np.ndarray], Dict[str, bool]]]:
+        if not paper_ids:
+            return {}
+        placeholders = ",".join("?" for _ in paper_ids)
+        with self._connect() as conn:
+            db_rows = conn.execute(
+                f"""
+                SELECT paper_id, content_hash, vecs_blob, masks_json
+                FROM external_paper_vectors
+                WHERE emb_key = ? AND is_external = 1 AND paper_id IN ({placeholders})
+                """,
+                [emb_key, *paper_ids],
+            ).fetchall()
+        out: Dict[str, Tuple[str, Dict[str, np.ndarray], Dict[str, bool]]] = {}
+        for r in db_rows:
+            vecs = _unpack_vectors(r["vecs_blob"], self.dim)
+            masks = json.loads(r["masks_json"] or "{}")
+            for f in FIELDS:
+                masks.setdefault(f, False)
+            out[r["paper_id"]] = (r["content_hash"], vecs, masks)
+        return out
+
+    def _save_external_vectors_db(
+        self,
+        emb_key: str,
+        entries: List[Tuple[str, str, Dict[str, np.ndarray], Dict[str, bool]]],
+    ) -> None:
+        if not entries:
+            return
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO external_paper_vectors (
+                    paper_id, emb_key, is_external, content_hash, vecs_blob, masks_json, updated_at
+                ) VALUES (?, ?, 1, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        pid,
+                        emb_key,
+                        c_hash,
+                        _pack_vectors(vecs, self.dim),
+                        json.dumps(masks),
+                        now_iso,
+                    )
+                    for pid, c_hash, vecs, masks in entries
+                ],
+            )
             conn.commit()
 
     # ------------------------------------------------------------------
@@ -257,30 +425,145 @@ class ExploreEngine:
         scored.sort(key=lambda x: (-x[0], -(x[1].year or 0), x[1].paper_id))
         return [item for _, item in scored[:limit]]
 
-    def _search_openalex_sync(self, query: str, limit: int) -> Tuple[List[ExplorePaperItem], Optional[str]]:
-        if not query.strip():
+    def _get_openalex_api_key(self) -> str:
+        key = (os.environ.get("OPENALEX_API_KEY") or self.service.env.get("OPENALEX_API_KEY") or "").strip()
+        if not key:
+            # Hot-read demo/.env in case user pasted the key after uvicorn started
+            from service import load_dotenv_file
+
+            fresh_env = load_dotenv_file(self.service.demo_dir / ".env")
+            key = (fresh_env.get("OPENALEX_API_KEY") or "").strip()
+            if key:
+                self.service.env["OPENALEX_API_KEY"] = key
+        return key
+
+    def _search_arxiv_sync(self, query: str, limit: int) -> Tuple[List[ExplorePaperItem], Optional[str]]:
+        cleaned = re.sub(r"[/\\]+", " ", query.strip())
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        if not cleaned:
             return [], None
         params = urllib.parse.urlencode(
             {
-                "search": query.strip(),
-                "filter": "has_abstract:true,primary_topic.field.id:fields/17",
-                "per-page": str(min(max(limit, 5), 20)),
-                "select": "id,title,abstract_inverted_index,publication_year,authorships,primary_location,cited_by_count,doi",
+                "search_query": f"all:{cleaned}",
+                "start": "0",
+                "max_results": str(min(max(limit, 5), 15)),
+                "sortBy": "relevance",
+                "sortOrder": "descending",
             }
         )
-        url = f"https://api.openalex.org/works?{params}"
+        url = f"https://export.arxiv.org/api/query?{params}"
         req = urllib.request.Request(
             url,
             headers={
                 "User-Agent": "DS300-FacetRec-Demo/1.0 (academic research demo)",
-                "Accept": "application/json",
+                "Accept": "application/atom+xml",
             },
         )
         try:
+            with urllib.request.urlopen(req, timeout=4.0) as resp:
+                xml_bytes = resp.read()
+        except Exception as exc:
+            return [], f"arXiv API tạm thời không phản hồi ({exc.__class__.__name__})"
+
+        ns = {"atom": "http://www.w3.org/2005/Atom"}
+        try:
+            root = ET.fromstring(xml_bytes)
+        except Exception:
+            return [], "Không thể phân tích dữ liệu trả về từ arXiv API"
+
+        items: List[ExplorePaperItem] = []
+        for entry in root.findall("atom:entry", ns):
+            raw_id = (entry.findtext("atom:id", default="", namespaces=ns) or "").strip()
+            title = re.sub(
+                r"\s+",
+                " ",
+                (entry.findtext("atom:title", default="", namespaces=ns) or ""),
+            ).strip()
+            abstract = re.sub(
+                r"\s+",
+                " ",
+                (entry.findtext("atom:summary", default="", namespaces=ns) or ""),
+            ).strip()
+            if not title or not abstract or not raw_id:
+                continue
+            arxiv_slug = raw_id.rsplit("/", 1)[-1]
+            paper_id = f"ARXIV_{arxiv_slug}"
+            authors = [
+                (a.findtext("atom:name", default="", namespaces=ns) or "").strip()
+                for a in entry.findall("atom:author", ns)[:5]
+            ]
+            authors = [a for a in authors if a]
+            published = (entry.findtext("atom:published", default="", namespaces=ns) or "").strip()
+            year: Optional[int] = None
+            if len(published) >= 4 and published[:4].isdigit():
+                year = int(published[:4])
+            items.append(
+                ExplorePaperItem(
+                    paper_id=paper_id,
+                    title=title,
+                    abstract=abstract,
+                    abstract_snippet=abstract[:240] + ("..." if len(abstract) > 240 else ""),
+                    authors=authors,
+                    year=year,
+                    venue="arXiv",
+                    url=raw_id,
+                    cited_by_count=None,
+                    source="openalex",
+                    has_facets=False,
+                )
+            )
+        return items[:limit], None
+
+    def _search_openalex_sync(self, query: str, limit: int) -> Tuple[List[ExplorePaperItem], Optional[str]]:
+        q_clean = query.strip()
+        if not q_clean:
+            return [], None
+
+        cache_key = f"{q_clean.lower()}|{limit}"
+        cached = self._ext_search_cache.get(cache_key)
+        if cached is not None and (time.time() - cached[0]) < 600.0:
+            return cached[1], cached[2]
+
+        api_key = self._get_openalex_api_key()
+        query_params: Dict[str, str] = {
+            "search": q_clean,
+            "filter": "has_abstract:true,primary_topic.field.id:fields/17",
+            "per-page": str(min(max(limit, 5), 20)),
+            "select": "id,title,abstract_inverted_index,publication_year,authorships,primary_location,cited_by_count,doi",
+        }
+        headers = {
+            "User-Agent": "DS300-FacetRec-Demo/1.0 (academic research demo)",
+            "Accept": "application/json",
+        }
+        if api_key:
+            query_params["api_key"] = api_key
+            headers["Authorization"] = f"Bearer {api_key}"
+
+        url = f"https://api.openalex.org/works?{urllib.parse.urlencode(query_params)}"
+        req = urllib.request.Request(url, headers=headers)
+        oa_err_msg: Optional[str] = None
+        data: Dict[str, Any] = {}
+        try:
             with urllib.request.urlopen(req, timeout=4.5) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429:
+                oa_err_msg = "OpenAlex hết hạn mức miễn phí (HTTP 429)"
+            else:
+                oa_err_msg = f"OpenAlex tạm thời không phản hồi (HTTP {exc.code})"
         except Exception as exc:
-            return [], f"OpenAlex tạm thời không phản hồi ({exc.__class__.__name__})"
+            oa_err_msg = f"OpenAlex tạm thời không phản hồi ({exc.__class__.__name__})"
+
+        if oa_err_msg is not None:
+            arxiv_items, arxiv_err = self._search_arxiv_sync(q_clean, limit)
+            if arxiv_items:
+                warn = f"{oa_err_msg} — tự động chuyển sang tìm bài mới qua arXiv API."
+                self._ext_search_cache[cache_key] = (time.time(), arxiv_items, warn)
+                return arxiv_items, warn
+            final_warn = f"{oa_err_msg}. Thêm OPENALEX_API_KEY vào demo/.env để tăng hạn mức."
+            if arxiv_err:
+                final_warn = f"{oa_err_msg}; {arxiv_err}"
+            return [], final_warn
 
         items: List[ExplorePaperItem] = []
         for w in data.get("results", []):
@@ -320,7 +603,9 @@ class ExploreEngine:
                     has_facets=False,
                 )
             )
-        return items[:limit], None
+        res_items = items[:limit]
+        self._ext_search_cache[cache_key] = (time.time(), res_items, None)
+        return res_items, None
 
     async def search(
         self,
@@ -654,11 +939,12 @@ class ExploreEngine:
             top_k=req.top_k,
         )
 
-        # Compute related conferences via Gated 5-Facet k-NN on 602 Train papers
+        # Compute related conferences via Gated 5-Facet k-NN on 602 Train papers (excluding self-match)
         related_confs = self._rank_conferences_bert(
             query_vecs=vecs,
             query_masks=masks,
             top_k=5,
+            exclude_titles={title.strip().lower()},
         )
 
         profile_count = 0
@@ -700,8 +986,10 @@ class ExploreEngine:
         query_vecs: Dict[str, np.ndarray],
         query_masks: Dict[str, bool],
         top_k: int = 5,
+        exclude_titles: Optional[set[str]] = None,
     ) -> List[ExploreConferenceItem]:
-        """Rank top-K conferences for the currently viewed paper using Gated 5-Facet k-NN."""
+        """Rank top-K conferences for the currently viewed paper using Facet-First Venue-Aligned (m=3, 0.20×5)
+        or Full-text temp_softmax (k=30, tau=0.02) when facets are unavailable — matching feat/conf-v2."""
         n_train = len(self.service.conf_train_pool)
         if n_train == 0 or not self.service.conf_train_dense:
             return []
@@ -721,77 +1009,92 @@ class ExploreEngine:
             else:
                 facet_sims[f] = np.full(n_train, -1.0, dtype=np.float32)
 
-        has_any_facet = any(query_masks.get(f, False) for f in FACETS)
-        neighbor_scores: List[Tuple[float, int]] = []
+        exclude_norm = exclude_titles or set()
+        valid_indices: List[int] = []
+        venue_indices: Dict[str, List[int]] = {}
         for i in range(n_train):
-            if not has_any_facet:
-                score = float(whole_sims[i])
-            else:
-                prob_s = float(facet_sims["problem"][i])
-                gate = sigmoid(CONF_GATE_KAPPA * (prob_s - CONF_GATE_TAU)) if prob_s >= 0.0 else 0.5
-                sol_num = 0.0
-                sol_den = 0.0
-                for sf, w in CONF_SOLUTION_WEIGHTS.items():
-                    s_val = float(facet_sims[sf][i])
-                    if s_val >= 0.0:
-                        sol_num += w * s_val
-                        sol_den += w
-                sol = (sol_num / sol_den) if sol_den > 0.0 else float(whole_sims[i])
-                score = gate * sol
-            neighbor_scores.append((score, i))
+            row_title = (self.service.conf_train_pool[i].get("title") or "").strip().lower()
+            if row_title and row_title in exclude_norm:
+                continue
+            valid_indices.append(i)
+            cid = self.service.conf_train_pool[i]["conference_id"]
+            venue_indices.setdefault(cid, []).append(i)
 
-        neighbor_scores.sort(key=lambda x: -x[0])
-        top_neighbors = neighbor_scores[:CONF_KNN_K]
-
-        cid_votes: Dict[str, int] = {}
-        cid_score_sum: Dict[str, float] = {}
-        cid_facet_acc: Dict[str, Dict[FacetKey, List[float]]] = {}
-
-        for sc, idx in top_neighbors:
-            row = self.service.conf_train_pool[idx]
-            cid = row["conference_id"]
-            cid_votes[cid] = cid_votes.get(cid, 0) + 1
-            cid_score_sum[cid] = cid_score_sum.get(cid, 0.0) + sc
-            if cid not in cid_facet_acc:
-                cid_facet_acc[cid] = {f: [] for f in FACETS}
-            for f in FACETS:
-                val = float(facet_sims[f][idx])
-                if val >= 0.0:
-                    cid_facet_acc[cid][f].append(val)
-
-        ranked_cids = sorted(
-            cid_score_sum.keys(),
-            key=lambda c: (-cid_score_sum[c], -cid_votes[c], c),
-        )
-        max_sum = max(cid_score_sum.values()) if cid_score_sum else 1.0
-        max_sum = max(max_sum, 1e-6)
-
+        has_any_facet = any(query_masks.get(f, False) for f in FACETS)
         out: List[ExploreConferenceItem] = []
-        for rank_idx, cid in enumerate(ranked_cids[:top_k], start=1):
+
+        if not has_any_facet:
+            whole_rows = sorted(
+                [(float(whole_sims[i]), self.service.conf_train_pool[i]["paper_id"], i) for i in valid_indices],
+                key=lambda x: (-x[0], x[1]),
+            )[:CONF_SOFTMAX_K]
+            scores: Dict[str, float] = {}
+            votes: Dict[str, int] = {}
+            if whole_rows:
+                max_s = whole_rows[0][0]
+                exps = [math.exp((s - max_s) / CONF_SOFTMAX_TAU) for s, _, _ in whole_rows]
+                tot = sum(exps) or 1.0
+                for (_, _, idx), w in zip(whole_rows, exps):
+                    cid = self.service.conf_train_pool[idx]["conference_id"]
+                    scores[cid] = scores.get(cid, 0.0) + w / tot
+                    votes[cid] = votes.get(cid, 0) + 1
+            for rank_idx, cid in enumerate(sorted(scores.keys(), key=lambda c: (-scores[c], c))[:top_k], start=1):
+                conf = self.service.conferences.get(cid)
+                if not conf:
+                    continue
+                out.append(
+                    ExploreConferenceItem(
+                        rank=rank_idx,
+                        conference_id=cid,
+                        acronym=conf.acronym,
+                        canonical_name=conf.name,
+                        match_score=round(float(scores[cid]), 4),
+                        vote_count=votes.get(cid, 0),
+                        homepage_url=conf.url,
+                        supporting_facets=[],
+                    )
+                )
+            return out
+
+        scored_venues: List[Tuple[float, str, Dict[FacetKey, float], int]] = []
+        for cid, v_idxs in venue_indices.items():
+            num = 0.0
+            den = 0.0
+            per_f: Dict[FacetKey, float] = {}
+            for f in FACETS:
+                if not query_masks.get(f, False):
+                    continue
+                f_vals = sorted(
+                    [float(facet_sims[f][i]) for i in v_idxs if float(facet_sims[f][i]) >= 0.0],
+                    reverse=True,
+                )
+                if not f_vals:
+                    continue
+                m_eff = min(CONF_FACET_FIRST_TOP_M, len(f_vals))
+                r_vf = sum(f_vals[:m_eff]) / m_eff
+                per_f[f] = r_vf
+                w_f = CONF_VENUE_ALIGNED_WEIGHTS[f]
+                num += w_f * r_vf
+                den += w_f
+            if den > 0.0:
+                scored_venues.append((num / den, cid, per_f, len(v_idxs)))
+
+        scored_venues.sort(key=lambda x: (-x[0], x[1]))
+        for rank_idx, (sc, cid, per_f, v_cnt) in enumerate(scored_venues[:top_k], start=1):
             conf = self.service.conferences.get(cid)
             if not conf:
                 continue
-            avg_by_f = {
-                f: (sum(vals) / len(vals) if vals else 0.0)
-                for f, vals in cid_facet_acc[cid].items()
-            }
-            supporting = sorted(
-                [f for f in FACETS if avg_by_f[f] > 0.20],
-                key=lambda f: -avg_by_f[f],
-            )[:3]
+            supporting = [f for f, _ in sorted(per_f.items(), key=lambda x: -x[1])[:3]]
             if not supporting:
                 supporting = ["problem", "task", "method"]
-            # Normalized display match score (avg neighbor similarity * vote confidence)
-            avg_sim = cid_score_sum[cid] / max(cid_votes[cid], 1)
-            norm_score = min(1.0, 0.6 * avg_sim + 0.4 * (cid_score_sum[cid] / max_sum))
             out.append(
                 ExploreConferenceItem(
                     rank=rank_idx,
                     conference_id=cid,
                     acronym=conf.acronym,
                     canonical_name=conf.name,
-                    match_score=round(float(norm_score), 4),
-                    vote_count=cid_votes[cid],
+                    match_score=round(float(sc), 4),
+                    vote_count=v_cnt,
                     homepage_url=conf.url,
                     supporting_facets=supporting,
                 )
@@ -815,16 +1118,10 @@ class ExploreEngine:
             for f in FACETS
         }
 
-        # Reuse precomputed BERT vectors if paper_id matches Local KB; otherwise encode
+        # Reuse precomputed dense vectors if paper_id/title matches Local KB; otherwise encode
         vecs: Dict[str, np.ndarray] = {}
         masks: Dict[str, bool] = {}
-        matched_kb_pid = pid if pid in self._pid_to_idx else None
-        if not matched_kb_pid:
-            t_low = title.lower()
-            for kb_pid, p_obj in self.service.papers.items():
-                if p_obj.title.strip().lower() == t_low:
-                    matched_kb_pid = kb_pid
-                    break
+        matched_kb_pid = self._resolve_kb_pid(pid, title)
 
         if matched_kb_pid and matched_kb_pid in self._pid_to_idx:
             idx = self._pid_to_idx[matched_kb_pid]
@@ -837,7 +1134,22 @@ class ExploreEngine:
             )
 
         now_iso = datetime.now(timezone.utc).isoformat()
+        canonical_pid = matched_kb_pid or pid
+        if not matched_kb_pid:
+            c_hash = self._external_content_hash(title, abstract, clean_facets)
+            self._ext_vec_cache[("sbert-mpnet", f"{canonical_pid}|{c_hash}")] = (vecs, masks)
+            self._save_external_vectors_db("sbert-mpnet", [(canonical_pid, c_hash, vecs, masks)])
         with self._connect() as conn:
+            # Deduplicate per user by normalized title or canonical_pid so re-analyzing
+            # the same paper with a new analysis_id/embedding overwrites cleanly instead of duplicating.
+            conn.execute(
+                """
+                DELETE FROM profile_interactions
+                WHERE user_id = ?
+                  AND (paper_id = ? OR LOWER(TRIM(title)) = LOWER(TRIM(?)))
+                """,
+                (uid, canonical_pid, title),
+            )
             conn.execute(
                 """
                 INSERT OR REPLACE INTO profile_interactions (
@@ -847,7 +1159,7 @@ class ExploreEngine:
                 """,
                 (
                     uid,
-                    pid,
+                    canonical_pid,
                     req.analysis_id,
                     title,
                     abstract,
@@ -946,19 +1258,38 @@ class ExploreEngine:
         method: str = "weighted_facets",
         top_k: int = 18,
         offset: int = 0,
+        emb_key: str = "sbert-mpnet",
     ) -> Tuple[List[ExploreRecommendationItem], bool]:
+        corpus_mat = self.service.dense_corpus.get(emb_key) or self.service.corpus_dense
+        corpus_mask = self.service.dense_corpus_mask.get(emb_key) or self.service.corpus_dense_mask
         n_papers = len(self.service.corpus_pids)
         per_facet_sims: Dict[FacetKey, np.ndarray] = {
             f: np.zeros(n_papers, dtype=np.float32) for f in FACETS
         }
         has_any_facet = any(query_masks.get(f, False) for f in FACETS)
 
-        if method == "whole_text" or not has_any_facet:
-            qv = query_vecs.get("whole_text")
-            if qv is not None and query_masks.get("whole_text", False):
-                total_scores = np.clip(self.service.corpus_dense["whole_text"] @ qv, 0.0, 1.0)
-            else:
-                total_scores = np.zeros(n_papers, dtype=np.float32)
+        qv_full = query_vecs.get("whole_text")
+        full_sims = (
+            np.clip(corpus_mat["whole_text"] @ qv_full, 0.0, 1.0)
+            if (qv_full is not None and query_masks.get("whole_text", False))
+            else np.zeros(n_papers, dtype=np.float32)
+        )
+        if method == "bo4_hybrid" and has_any_facet:
+            bo4_alpha, bo4_weights = BO4_CONFIG_BY_EMB.get(emb_key, BO4_CONFIG_BY_EMB["sbert-mpnet"])
+            w_scores = np.zeros(n_papers, dtype=np.float32)
+            for f in FACETS:
+                if query_masks.get(f, False):
+                    raw = np.clip(corpus_mat[f] @ query_vecs[f], 0.0, 1.0)
+                    valid = corpus_mask[f]
+                    per_facet_sims[f] = np.where(valid, raw, 0.0)
+                    f_eff = np.where(valid, raw, full_sims)
+                else:
+                    per_facet_sims[f] = np.zeros(n_papers, dtype=np.float32)
+                    f_eff = full_sims
+                w_scores += bo4_weights[f] * f_eff
+            total_scores = bo4_alpha * full_sims + (1.0 - bo4_alpha) * w_scores
+        elif method == "whole_text" or not has_any_facet:
+            total_scores = full_sims
         else:
             weights = {f: 0.20 for f in FACETS} if method == "equal_facets" else FIXED_WEIGHTS
             weighted_sum = np.zeros(n_papers, dtype=np.float32)
@@ -966,8 +1297,8 @@ class ExploreEngine:
             for f in FACETS:
                 if query_masks.get(f, False):
                     qv = query_vecs[f]
-                    raw = np.clip(self.service.corpus_dense[f] @ qv, 0.0, 1.0)
-                    valid = self.service.corpus_dense_mask[f]
+                    raw = np.clip(corpus_mat[f] @ qv, 0.0, 1.0)
+                    valid = corpus_mask[f]
                     sims = np.where(valid, raw, 0.0)
                     weighted_sum += np.where(valid, weights[f] * raw, 0.0)
                     weight_denom += np.where(valid, weights[f], 0.0)
@@ -1052,7 +1383,9 @@ class ExploreEngine:
                     txt = "; ".join(f_dict.get(field) or [])
                 if not txt.strip():
                     continue
-                vec = build_tfidf_vector(txt, self.service.idf, self.service.default_idf)
+                f_idf = self.service.field_idf.get(field, self.service.idf)
+                f_def = self.service.field_default_idf.get(field, self.service.default_idf)
+                vec = build_tfidf_vector(txt, f_idf, f_def)
                 if not vec:
                     continue
                 count += 1
@@ -1135,7 +1468,7 @@ class ExploreEngine:
     def get_recommendations(
         self,
         user_id: str,
-        embedding: str = "bert-base",
+        embedding: str = "sbert-mpnet",
         method: str = "weighted_facets",
         top_k: int = 18,
         offset: int = 0,
@@ -1150,12 +1483,13 @@ class ExploreEngine:
 
         corpus_size = len(self.service.corpus_pids)
 
-        # Cold-start: user hasn't read any papers yet -> paginate through diverse KB papers
+        # Cold-start: user hasn't read any papers yet -> paginate through precomputed diverse KB order
+        # (5/5 facet completeness + recency + round-robin venue diversity)
         if not rows:
             starter_items: List[ExploreRecommendationItem] = []
             valid_seen = 0
             has_more = False
-            for pid in self.service.corpus_pids:
+            for pid in self._cold_start_pids:
                 pf = self.service.paper_facets.get(pid, {})
                 if valid_seen < offset:
                     valid_seen += 1
@@ -1200,8 +1534,8 @@ class ExploreEngine:
         exclude_ids = {r["paper_id"] for r in rows}
         exclude_titles = {(r["title"] or "").strip().lower() for r in rows}
 
-        use_tfidf = "tfidf" in (embedding or "").lower()
-        if use_tfidf:
+        emb_key = normalize_embedding_model(embedding)
+        if emb_key == "tfidf" or not bool(self.service.dense_corpus.get(emb_key)):
             items, has_more = self._rank_against_kb_tfidf(
                 profile_rows=rows,
                 exclude_ids=exclude_ids,
@@ -1212,21 +1546,105 @@ class ExploreEngine:
             )
             emb_used = "tfidf"
         else:
-            # Compute 5-Facet Mean Vector User Profile (averaging only PRESENT facets, then L2-normalizing)
+            # Unified fast dense path for sbert-mpnet & specter2:
+            # 1) Reuse precomputed KB vectors via _resolve_kb_pid (handles PXXXXXX, ana_kb_pXXXXXX_..., and title match)
+            # 2) Reuse RAM cache for external papers keyed by (emb_key, paper_id|content_hash)
+            # 3) Reuse persistent SQLite external_paper_vectors (is_external=1, never recommended as candidates)
+            # 4) Batch-encode ONLY brand-new uncached external texts in ONE forward pass, then persist to SQLite
+            sp_mat = self.service.dense_corpus[emb_key]
+            sp_mask = self.service.dense_corpus_mask[emb_key]
+
+            row_vecs: List[Dict[str, np.ndarray]] = []
+            row_masks: List[Dict[str, bool]] = []
+            ext_candidates: List[Tuple[int, sqlite3.Row, Dict[str, Any], str]] = []
+
+            for r_idx, r in enumerate(rows):
+                kb_pid = self._resolve_kb_pid(r["paper_id"], r["title"])
+                if kb_pid is not None:
+                    idx = self._pid_to_idx[kb_pid]
+                    v_map = {f: sp_mat[f][idx].astype(np.float32) for f in FIELDS}
+                    m_map = {f: bool(sp_mask[f][idx]) for f in FIELDS}
+                    row_vecs.append(v_map)
+                    row_masks.append(m_map)
+                    continue
+
+                f_map = json.loads(r["facets_json"] or "{}")
+                c_hash = self._external_content_hash(r["title"], r["abstract"], f_map)
+                cache_key = f"{r['paper_id']}|{c_hash}"
+                cached = self._ext_vec_cache.get((emb_key, cache_key))
+                if cached is not None:
+                    row_vecs.append(cached[0])
+                    row_masks.append(cached[1])
+                    continue
+
+                v_map = {f: np.zeros(self.dim, dtype=np.float32) for f in FIELDS}
+                m_map = {f: False for f in FIELDS}
+                row_vecs.append(v_map)
+                row_masks.append(m_map)
+                ext_candidates.append((r_idx, r, f_map, c_hash))
+
+            db_ext_map = self._load_external_vectors_db(
+                emb_key, [r["paper_id"] for _, r, _, _ in ext_candidates]
+            )
+            pending_encode_items: List[Tuple[int, str, str]] = []  # (row_idx, field, text)
+            pending_save_meta: List[Tuple[int, str, str]] = []  # (row_idx, paper_id, content_hash)
+
+            for r_idx, r, f_map, c_hash in ext_candidates:
+                pid_ext = r["paper_id"]
+                db_hit = db_ext_map.get(pid_ext)
+                if db_hit is not None and db_hit[0] == c_hash:
+                    row_vecs[r_idx] = db_hit[1]
+                    row_masks[r_idx] = db_hit[2]
+                    self._ext_vec_cache[(emb_key, f"{pid_ext}|{c_hash}")] = (db_hit[1], db_hit[2])
+                    continue
+
+                pending_save_meta.append((r_idx, pid_ext, c_hash))
+                for field in FIELDS:
+                    txt = (
+                        f"{(r['title'] or '').strip()}. {(r['abstract'] or '').strip()}".strip(". ")
+                        if field == "whole_text"
+                        else "; ".join(
+                            str(x).strip() for x in (f_map.get(field) or []) if str(x).strip()
+                        )
+                    )
+                    if txt:
+                        pending_encode_items.append((r_idx, field, txt))
+
+            if pending_encode_items:
+                sp_model = self.service._get_dense_model(emb_key)
+                batch_texts = [t for _, _, t in pending_encode_items]
+                embs = sp_model.encode(
+                    batch_texts,
+                    batch_size=32,
+                    normalize_embeddings=True,
+                    show_progress_bar=False,
+                    convert_to_numpy=True,
+                )
+                for vec, (r_idx, field, _) in zip(embs, pending_encode_items):
+                    row_vecs[r_idx][field] = vec.astype(np.float32)
+                    row_masks[r_idx][field] = True
+
+            if pending_save_meta:
+                to_persist: List[Tuple[str, str, Dict[str, np.ndarray], Dict[str, bool]]] = []
+                for r_idx, pid_ext, c_hash in pending_save_meta:
+                    self._ext_vec_cache[(emb_key, f"{pid_ext}|{c_hash}")] = (
+                        row_vecs[r_idx],
+                        row_masks[r_idx],
+                    )
+                    to_persist.append((pid_ext, c_hash, row_vecs[r_idx], row_masks[r_idx]))
+                self._save_external_vectors_db(emb_key, to_persist)
+
             mean_vecs: Dict[str, np.ndarray] = {}
             mean_masks: Dict[str, bool] = {}
             for field in FIELDS:
                 acc = np.zeros(self.dim, dtype=np.float32)
                 cnt = 0
-                for r in rows:
-                    m_dict = json.loads(r["bert_masks_json"] or "{}")
-                    if not m_dict.get(field, False):
-                        continue
-                    v_dict = _unpack_vectors(r["bert_vecs_blob"], self.dim)
-                    vec = v_dict[field]
-                    if np.linalg.norm(vec) > 0:
-                        acc += vec
-                        cnt += 1
+                for v_map, m_map in zip(row_vecs, row_masks):
+                    if m_map.get(field, False):
+                        vec = v_map[field]
+                        if np.linalg.norm(vec) > 0:
+                            acc += vec
+                            cnt += 1
                 if cnt > 0:
                     mean_v = acc / float(cnt)
                     norm = float(np.linalg.norm(mean_v))
@@ -1244,8 +1662,9 @@ class ExploreEngine:
                 method=method,
                 top_k=top_k,
                 offset=offset,
+                emb_key=emb_key,
             )
-            emb_used = "bert-base"
+            emb_used = emb_key
 
         return ExploreRecommendationsResponse(
             user_id=uid,

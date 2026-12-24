@@ -13,13 +13,16 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { FACET_META } from '../constants/facets';
+import { FACET_META, FACET_ORDER } from '../constants/facets';
 import { useSystem } from '../context/SystemContext';
 import type {
   ExplorePaperItem,
   ExploreRecommendationItem,
   ExploreRecommendationsResponse,
+  ExploreSearchIntentResponse,
   ExploreSearchResponse,
+  IntentProviderOption,
+  TargetFacet,
 } from '../types/api';
 import {
   getExploreUserId,
@@ -63,32 +66,108 @@ export function ExplorePage() {
   const [searchScope, setSearchScope] = useState<SearchScope>('all');
   const [searchRes, setSearchRes] = useState<ExploreSearchResponse | null>(null);
   const [searching, setSearching] = useState(false);
+  const [searchIntent, setSearchIntent] = useState<ExploreSearchIntentResponse | null>(null);
+  const [detectingIntent, setDetectingIntent] = useState(false);
+  const [intentProviders, setIntentProviders] = useState<IntentProviderOption[]>([]);
+  const [selectedIntentProvider, setSelectedIntentProvider] = useState<string>('auto');
+  const intentSeqRef = useRef(0);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const searchBoxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    api
+      .exploreGetSearchIntentProviders()
+      .then((res) => {
+        setIntentProviders(res.providers || []);
+      })
+      .catch(() => {
+        // ignore
+      });
+  }, [api]);
+
+  const detectIntentAsync = (targetQuery: string, providerOverride?: string) => {
+    const cleaned = targetQuery.trim();
+    const prov = providerOverride ?? selectedIntentProvider;
+    if (cleaned.length < 2) {
+      setSearchIntent(null);
+      setDetectingIntent(false);
+      return;
+    }
+    if (prov === 'disabled') {
+      setSearchIntent({
+        query: cleaned,
+        target_facet: 'overall',
+        confidence: 1,
+        reason: 'Đã tắt AI phân loại — chọn facet thủ công nếu muốn.',
+        provider: 'disabled',
+        model: '',
+        source: 'fallback',
+        rate_limited: false,
+        warning: null,
+        latency_ms: 0,
+      });
+      setDetectingIntent(false);
+      return;
+    }
+    const seq = ++intentSeqRef.current;
+    setDetectingIntent(true);
+    api
+      .exploreDetectSearchIntent(cleaned, prov)
+      .then((intentRes) => {
+        if (intentSeqRef.current === seq) {
+          setSearchIntent(intentRes);
+        }
+      })
+      .catch(() => {
+        if (intentSeqRef.current === seq) {
+          setSearchIntent(null);
+        }
+      })
+      .finally(() => {
+        if (intentSeqRef.current === seq) {
+          setDetectingIntent(false);
+        }
+      });
+  };
 
   // Personalized feed state with clean pagination
   const [page, setPage] = useState(1);
   const [feed, setFeed] = useState<ExploreRecommendationsResponse | null>(null);
   const [loadingFeed, setLoadingFeed] = useState(false);
+  const [feedError, setFeedError] = useState<string | null>(null);
   const feedSectionRef = useRef<HTMLElement>(null);
 
   const fetchFeedPage = async (
     targetPage: number,
-    emb: 'bert-base' | 'tfidf' = exploreEmbedding,
-    m: 'weighted_facets' | 'equal_facets' | 'whole_text' = explorePaperMethod,
-    shouldNotifyProfile = false
+    emb: 'sbert-mpnet' | 'specter2' | 'tfidf' = exploreEmbedding,
+    m: 'weighted_facets' | 'equal_facets' | 'whole_text' | 'bo4_hybrid' = explorePaperMethod,
+    shouldNotifyProfile = false,
+    retryCount = 0
   ) => {
     setLoadingFeed(true);
+    setFeedError(null);
     try {
       const offset = (targetPage - 1) * PAGE_SIZE;
       const res = await api.exploreGetRecommendations(userId, emb, m, PAGE_SIZE, offset);
       setFeed(res);
+      setFeedError(null);
       if (shouldNotifyProfile) {
         notifyProfileUpdated(res.profile_size);
       }
-    } catch {
-      // ignore
-    } finally {
+      setLoadingFeed(false);
+    } catch (err) {
+      if (retryCount < 2) {
+        // Auto-retry if backend was briefly restarting/reloading
+        setTimeout(() => {
+          fetchFeedPage(targetPage, emb, m, shouldNotifyProfile, retryCount + 1);
+        }, 1200);
+        return;
+      }
+      setFeedError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể tải danh sách bài báo từ backend.'
+      );
       setLoadingFeed(false);
     }
   };
@@ -146,22 +225,20 @@ export function ExplorePage() {
     return () => document.removeEventListener('mousedown', onClickOutside);
   }, []);
 
-  // Debounced live search (Shopee-style autocomplete)
+  // Debounced live search (Shopee-style autocomplete — Local KB only while typing to save OpenAlex/arXiv quota;
+  // external search runs only when user presses Enter / clicks "Tìm kiếm" / picks a quick topic)
   useEffect(() => {
     const trimmed = query.trim();
     if (trimmed.length < 2) {
       setSearchRes(null);
+      setSearchIntent(null);
+      setDetectingIntent(false);
       return;
     }
     const timer = setTimeout(async () => {
       setSearching(true);
       try {
-        const res = await api.exploreSearch(
-          trimmed,
-          10,
-          searchScope !== 'local',
-          searchScope
-        );
+        const res = await api.exploreSearch(trimmed, 10, false, 'local');
         setSearchRes(res);
         setDropdownOpen(true);
       } catch {
@@ -169,9 +246,9 @@ export function ExplorePage() {
       } finally {
         setSearching(false);
       }
-    }, 300);
+    }, 350);
     return () => clearTimeout(timer);
-  }, [api, query, searchScope]);
+  }, [api, query]);
 
   const runSearchNow = async (qOverride?: string, scopeOverride?: SearchScope) => {
     const target = (qOverride ?? query).trim();
@@ -179,6 +256,7 @@ export function ExplorePage() {
     if (!target) return;
     if (qOverride !== undefined) setQuery(qOverride);
     setSearching(true);
+    detectIntentAsync(target, selectedIntentProvider);
     try {
       const res = await api.exploreSearch(
         target,
@@ -194,11 +272,15 @@ export function ExplorePage() {
   };
 
   const openPaperDetail = (
-    item: Partial<ExplorePaperItem> & { paper_id: string; title: string }
+    item: Partial<ExplorePaperItem> & { paper_id: string; title: string },
+    fromSearch = false
   ) => {
     setDropdownOpen(false);
     navigate(`/explore/papers/${encodeURIComponent(item.paper_id)}`, {
-      state: { paper: item },
+      state: {
+        paper: item,
+        searchIntent: fromSearch ? searchIntent : null,
+      },
     });
   };
 
@@ -289,13 +371,14 @@ export function ExplorePage() {
 
           {/* Search Input + Dropdown */}
           <div ref={searchBoxRef} className="relative">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                runSearchNow();
-              }}
-              className="flex flex-col sm:flex-row gap-2.5"
-            >
+            <div className="relative">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  runSearchNow();
+                }}
+                className="flex flex-col sm:flex-row gap-2.5"
+              >
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute left-4 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-slate-400" />
                 <input
@@ -314,6 +397,7 @@ export function ExplorePage() {
                     onClick={() => {
                       setQuery('');
                       setSearchRes(null);
+                      setSearchIntent(null);
                       setDropdownOpen(false);
                     }}
                     className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
@@ -335,33 +419,146 @@ export function ExplorePage() {
                 )}
                 Tìm kiếm
               </button>
-            </form>
+              </form>
 
-            {/* Quick Topics */}
-            <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 text-xs">
-              <span className="text-[11px] font-medium text-slate-400">Gợi ý nhanh:</span>
-              {QUICK_TOPICS.map((topic) => (
-                <button
-                  key={topic}
-                  type="button"
-                  onClick={() => runSearchNow(topic)}
-                  className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 transition"
-                >
-                  {topic}
-                </button>
-              ))}
-            </div>
+              {/* Autocomplete Dropdown (anchored below the form so it never covers the Search button) */}
+              {dropdownOpen && searchRes && (
+                <div className="absolute left-0 right-0 top-full mt-2 z-40 max-h-[460px] overflow-y-auto rounded-xl border border-slate-200 bg-white text-slate-900 shadow-2xl">
+                  <div className="sticky top-0 z-10 border-b border-slate-100 bg-slate-50">
+                    <div className="flex items-center justify-between px-4 py-2 text-[11px] text-slate-500">
+                      <span>
+                        Tìm thấy <strong>{searchRes.total}</strong> bài (
+                        {searchRes.local_count} kho local • {searchRes.external_count} OpenAlex)
+                      </span>
+                      <span>{searchRes.latency_ms} ms</span>
+                    </div>
 
-            {/* Autocomplete Dropdown */}
-            {dropdownOpen && searchRes && (
-              <div className="absolute left-0 right-0 top-[54px] z-40 max-h-[440px] overflow-y-auto rounded-xl border border-slate-200 bg-white text-slate-900 shadow-2xl">
-                <div className="sticky top-0 flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-2 text-[11px] text-slate-500">
-                  <span>
-                    Tìm thấy <strong>{searchRes.total}</strong> bài (
-                    {searchRes.local_count} kho local • {searchRes.external_count} OpenAlex)
-                  </span>
-                  <span>{searchRes.latency_ms} ms</span>
-                </div>
+                    {/* Search Intent Router Strip (Submit-triggered / Manual AI button + Model Selector) */}
+                    <div className="space-y-2 border-t border-slate-100 bg-indigo-50/50 px-4 py-2 text-[11px]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {detectingIntent ? (
+                            <>
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600 shrink-0" />
+                              <span className="text-indigo-800">
+                                Đang phân tích khía cạnh mục tiêu từ truy vấn...
+                              </span>
+                            </>
+                          ) : searchIntent && searchIntent.query.toLowerCase() === searchRes.query.toLowerCase() ? (
+                            <>
+                              <Sparkles className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                              <span className="text-slate-700 truncate" title={searchIntent.reason || ''}>
+                                Hướng gợi ý khi mở bài:{' '}
+                                <strong className="text-indigo-800">
+                                  {searchIntent.target_facet !== 'overall'
+                                    ? FACET_META[searchIntent.target_facet].labelVi
+                                    : 'Tổng thể (Overall)'}
+                                </strong>
+                                {searchIntent.source === 'llm_api' && searchIntent.provider ? (
+                                  <span className="ml-1 text-[10px] text-indigo-600">
+                                    ({searchIntent.provider})
+                                  </span>
+                                ) : searchIntent.provider === 'manual' ? (
+                                  <span className="ml-1 text-[10px] text-slate-500">
+                                    (thủ công)
+                                  </span>
+                                ) : null}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                              <span className="text-slate-600">
+                                Nhấn <strong>Enter / Tìm kiếm</strong>, bấm{' '}
+                                <strong>Phân tích bằng AI</strong>, hoặc{' '}
+                                <strong>chọn thủ công hướng facet bên dưới</strong>:
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {intentProviders.length > 0 && (
+                            <select
+                              aria-label="Chọn model AI phân tích ý định tìm kiếm"
+                              value={selectedIntentProvider}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => {
+                                e.stopPropagation();
+                                setSelectedIntentProvider(e.target.value);
+                              }}
+                              className="h-6 rounded-md border border-indigo-200 bg-white px-1.5 text-[10px] font-medium text-indigo-900 focus:border-indigo-500 focus:outline-none"
+                            >
+                              {intentProviders.map((opt) => (
+                                <option key={opt.id} value={opt.id}>
+                                  {opt.label}
+                                  {opt.model ? ` • ${opt.model}` : ''}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={detectingIntent || selectedIntentProvider === 'disabled'}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              detectIntentAsync(searchRes.query, selectedIntentProvider);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-indigo-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-600 hover:text-white disabled:opacity-50 transition"
+                          >
+                            <Sparkles className="h-3 w-3" />
+                            Phân tích bằng AI
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1">
+                        {(['overall', ...FACET_ORDER] as TargetFacet[]).map((tf) => {
+                          const active = (searchIntent?.target_facet ?? 'overall') === tf;
+                          const label = tf === 'overall' ? 'Tổng thể' : FACET_META[tf].labelEn;
+                          return (
+                            <button
+                              key={tf}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSearchIntent({
+                                  query: searchRes.query,
+                                  target_facet: tf,
+                                  confidence: 1,
+                                  reason:
+                                    tf === 'overall'
+                                      ? 'Người dùng chọn chế độ Tổng thể.'
+                                      : `Người dùng chọn ưu tiên khía cạnh ${FACET_META[tf].labelVi}.`,
+                                  provider: 'manual',
+                                  model: '',
+                                  source: 'fallback',
+                                  rate_limited: false,
+                                  warning: null,
+                                  latency_ms: 0,
+                                });
+                              }}
+                              className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition ${
+                                active
+                                  ? 'bg-indigo-600 text-white shadow-2xs'
+                                  : 'bg-white text-slate-600 border border-slate-200 hover:border-indigo-300 hover:text-indigo-700'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {searchIntent?.warning && (
+                        <div className="flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[10px] text-amber-800">
+                          <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-600" />
+                          <span>{searchIntent.warning}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
 
                 {searchRes.external_warning && (
                   <div className="flex items-center gap-1.5 bg-amber-50 px-4 py-1.5 text-[11px] text-amber-800 border-b border-amber-100">
@@ -380,7 +577,7 @@ export function ExplorePage() {
                       <li key={item.paper_id}>
                         <button
                           type="button"
-                          onClick={() => openPaperDetail(item)}
+                          onClick={() => openPaperDetail(item, true)}
                           className="w-full px-4 py-3 text-left hover:bg-blue-50/60 transition flex items-start justify-between gap-3"
                         >
                           <div className="min-w-0 flex-1">
@@ -414,16 +611,32 @@ export function ExplorePage() {
                     ))}
                   </ul>
                 )}
-              </div>
-            )}
+                </div>
+              )}
+            </div>
+
+            {/* Quick Topics */}
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 text-xs">
+              <span className="text-[11px] font-medium text-slate-400">Gợi ý nhanh:</span>
+              {QUICK_TOPICS.map((topic) => (
+                <button
+                  key={topic}
+                  type="button"
+                  onClick={() => runSearchNow(topic)}
+                  className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 transition"
+                >
+                  {topic}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </section>
 
       {/* 2. Personalized Feed ("Gợi ý dành riêng cho bạn") */}
       <section ref={feedSectionRef} className="space-y-4 scroll-mt-20">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div>
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+          <div className="min-w-0 flex-1">
             <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
               <BookOpen className="h-5 w-5 text-blue-600" />
               {feed?.mode === 'personalized'
@@ -432,13 +645,20 @@ export function ExplorePage() {
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
               {feed ? (
-                <>
-                  Đang xếp hạng trên kho chuẩn hóa{' '}
-                  <strong>{feed.corpus_size.toLocaleString()} bài báo</strong> (5-facet)
-                  {feed.mode === 'personalized'
-                    ? ` dựa trên ${feed.profile_size} bài bạn đã đọc • ${feed.latency_ms} ms.`
-                    : ' — Hãy tìm kiếm hoặc bấm vào 1 bài bên dưới để kích hoạt hồ sơ 5-facet.'}
-                </>
+                feed.mode === 'personalized' ? (
+                  <>
+                    Đang xếp hạng trên kho chuẩn hóa{' '}
+                    <strong>{feed.corpus_size.toLocaleString()} bài báo</strong> (5-facet) dựa trên{' '}
+                    {feed.profile_size} bài bạn đã đọc • {feed.latency_ms} ms.
+                  </>
+                ) : (
+                  <>
+                    Đang hiển thị bài báo khởi đầu (đa dạng hội nghị, đầy đủ thông tin 5 khía cạnh & mới nhất) từ kho chuẩn hóa{' '}
+                    <strong>{feed.corpus_size.toLocaleString()} bài báo</strong> — Hãy tìm kiếm hoặc bấm vào 1 bài bên dưới để kích hoạt gợi ý cá nhân hóa.
+                  </>
+                )
+              ) : feedError ? (
+                <span className="text-red-600">{feedError}</span>
               ) : (
                 'Đang tải danh sách bài báo...'
               )}
@@ -446,18 +666,19 @@ export function ExplorePage() {
           </div>
 
           {/* Live Encoder & Paper Method Switchers (2 clean controls on 1 row) */}
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
             <div className="flex flex-col gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
                 Mô hình Embedding
               </span>
               <select
                 value={exploreEmbedding}
-                onChange={(e) => setExploreEmbedding(e.target.value as 'bert-base' | 'tfidf')}
+                onChange={(e) => setExploreEmbedding(e.target.value as 'sbert-mpnet' | 'specter2' | 'tfidf')}
                 className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 shadow-2xs focus:border-blue-500 focus:outline-none"
               >
-                <option value="bert-base">BERT-base-uncased (768d)</option>
-                <option value="tfidf">TF-IDF Cosine (Baseline nhẹ)</option>
+                <option value="sbert-mpnet">Sentence-BERT all-mpnet-base-v2 (768d - Mặc định)</option>
+                <option value="specter2">SPECTER2 (768d - Khoa học)</option>
+                <option value="tfidf">TF-IDF Cosine</option>
               </select>
             </div>
 
@@ -469,14 +690,15 @@ export function ExplorePage() {
                 value={explorePaperMethod}
                 onChange={(e) =>
                   setExplorePaperMethod(
-                    e.target.value as 'weighted_facets' | 'equal_facets' | 'whole_text'
+                    e.target.value as 'weighted_facets' | 'equal_facets' | 'whole_text' | 'bo4_hybrid'
                   )
                 }
                 className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 shadow-2xs focus:border-blue-500 focus:outline-none"
               >
-                <option value="weighted_facets">Weighted 5-Facet (0.4/0.2/0.2/0.1/0.1)</option>
-                <option value="equal_facets">Equal 5-Facet (Trọng số đều 0.2)</option>
-                <option value="whole_text">Whole-Text (So sánh toàn văn)</option>
+                <option value="whole_text">BO1 · Toàn văn (Full-Text — Mặc định)</option>
+                <option value="bo4_hybrid">BO4 · Lai Toàn văn + 5-Facet (αG + (1−α)W)</option>
+                <option value="equal_facets">BO2 · 5-Facet Trọng số đều (0.2 × 5)</option>
+                <option value="weighted_facets">BO3 · 5-Facet Có trọng số (Weighted)</option>
               </select>
             </div>
           </div>
@@ -491,11 +713,24 @@ export function ExplorePage() {
               />
             ))}
           </div>
+        ) : feedError && !feed ? (
+          <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-red-200 bg-red-50/70 p-8 text-center">
+            <AlertCircle className="h-6 w-6 text-red-500" />
+            <p className="text-sm font-medium text-red-800">{feedError}</p>
+            <button
+              type="button"
+              onClick={() => fetchFeedPage(page, exploreEmbedding, explorePaperMethod, false)}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 transition"
+            >
+              Thử tải lại
+            </button>
+          </div>
         ) : (
           <>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
               {(feed?.items || []).map((rec: ExploreRecommendationItem) => {
                 const venueLabel = cleanVenue(rec.venue);
+                const isPersonalized = feed?.mode === 'personalized';
                 return (
                   <div
                     key={rec.paper_id}
@@ -527,7 +762,7 @@ export function ExplorePage() {
                       </p>
                     </div>
 
-                    {rec.supporting_facets.length > 0 && (
+                    {isPersonalized && rec.supporting_facets.length > 0 && (
                       <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
                         <span className="text-[10px] font-medium text-slate-400">
                           Liên quan về:

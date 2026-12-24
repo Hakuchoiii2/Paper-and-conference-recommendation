@@ -13,6 +13,8 @@ import type {
   ExploreProfileResponse,
   ExploreProfileSyncRequest,
   ExploreRecommendationsResponse,
+  ExploreSearchIntentProvidersResponse,
+  ExploreSearchIntentResponse,
   ExploreSearchResponse,
   HealthResponse,
   JobResponse,
@@ -22,6 +24,8 @@ import type {
   PaperExplanationResponse,
   PaperRankingResponse,
   RepresentativePapersResponse,
+  RerankAnalysisRequest,
+  RerankAnalysisResponse,
   RuntimeStatus,
 } from '../../types/api';
 
@@ -134,6 +138,19 @@ export class HttpApiClient implements ApiClient {
     return this.request<AnalysisDetail>(`/analyses/${encodeURIComponent(analysisId)}`);
   }
 
+  rerankAnalysis(
+    analysisId: string,
+    request: RerankAnalysisRequest
+  ): Promise<RerankAnalysisResponse> {
+    return this.request<RerankAnalysisResponse>(
+      `/analyses/${encodeURIComponent(analysisId)}/rerank`,
+      {
+        method: 'POST',
+        body: JSON.stringify(request),
+      }
+    );
+  }
+
   getPaperRankings(analysisId: string, topK = 10): Promise<PaperRankingResponse> {
     return this.request<PaperRankingResponse>(
       `/analyses/${encodeURIComponent(analysisId)}/papers?top_k=${topK}`
@@ -194,6 +211,17 @@ export class HttpApiClient implements ApiClient {
     return this.request<ExploreSearchResponse>(`/explore/search?${params.toString()}`);
   }
 
+  exploreGetSearchIntentProviders(): Promise<ExploreSearchIntentProvidersResponse> {
+    return this.request<ExploreSearchIntentProvidersResponse>('/explore/search/intent/providers');
+  }
+
+  exploreDetectSearchIntent(query: string, provider = 'auto'): Promise<ExploreSearchIntentResponse> {
+    return this.request<ExploreSearchIntentResponse>('/explore/search/intent', {
+      method: 'POST',
+      body: JSON.stringify({ query, provider }),
+    });
+  }
+
   explorePreviewPaper(
     paperId: string,
     userId: string
@@ -233,8 +261,8 @@ export class HttpApiClient implements ApiClient {
 
   exploreGetRecommendations(
     userId: string,
-    embedding: 'bert-base' | 'tfidf' = 'bert-base',
-    method: 'whole_text' | 'equal_facets' | 'weighted_facets' = 'weighted_facets',
+    embedding: 'sbert-mpnet' | 'specter2' | 'tfidf' = 'sbert-mpnet',
+    method: 'whole_text' | 'equal_facets' | 'weighted_facets' | 'bo4_hybrid' = 'weighted_facets',
     topK = 18,
     offset = 0
   ): Promise<ExploreRecommendationsResponse> {
