@@ -1,0 +1,74 @@
+{
+  "score": {
+    "BO3": {
+      "weights": {
+        "problem": 0.2,
+        "task": 0.0,
+        "method": 0.1,
+        "dataset": 0.6,
+        "contribution": 0.1
+      },
+      "dev_ndcg@10": 0.2782376189849291
+    },
+    "BO4": {
+      "weights": {
+        "problem": 0.7,
+        "task": 0.3,
+        "method": 0.0,
+        "dataset": 0.0,
+        "contribution": 0.0
+      },
+      "alpha": 0.7,
+      "dev_ndcg@10": 0.300530571057418
+    },
+    "BF4": {
+      "beta": 0.7,
+      "dev_facet_macro_ndcg@10": 0.23387106469901364
+    }
+  },
+  "rank": {
+    "BO3": {
+      "weights": {
+        "problem": 0.2,
+        "task": 0.0,
+        "method": 0.2,
+        "dataset": 0.6,
+        "contribution": 0.0
+      },
+      "dev_ndcg@10": 0.2621571130542317
+    },
+    "BO4": {
+      "weights": {
+        "problem": 0.0,
+        "task": 0.0,
+        "method": 1.0,
+        "dataset": 0.0,
+        "contribution": 0.0
+      },
+      "alpha": 0.8,
+      "dev_ndcg@10": 0.2764361914741
+    },
+    "BF4": {
+      "beta": 0.8,
+      "dev_facet_macro_ndcg@10": 0.2277889332200566
+    }
+  },
+  "k": 60,
+  "encoder": {
+    "model": "tfidf",
+    "tokenization": "TfidfVectorizer word unigram, lowercase, token_pattern=(?u)\\b\\w\\w+\\b",
+    "tf_formula": "1 + log((1 + n_documents) / (1 + document_frequency))",
+    "fit_corpus_hash": "5c035e252a64208d3bf0d76c394c8e57c7b7026c619cda14dd405acbec03c09c",
+    "fit_documents": 25260,
+    "vocabulary_size": 22010,
+    "oov_rate_by_representation": {
+      "full": 0.0,
+      "problem": 0.0,
+      "task": 0.0,
+      "method": 0.0,
+      "dataset": 0.0,
+      "contribution": 0.0
+    }
+  },
+  "load_or_encode_s": 3.7082477000003564
+}

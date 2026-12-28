@@ -1,5 +1,7 @@
 # DS300 — Đánh giá LLM trích xuất facet cho khuyến nghị bài báo và hội nghị
 
+[Báo cáo bổ sung 202 cấu hình](docs/BO_SUNG_THUC_NGHIEM.md) · [Kết quả Exp B](data/exp_b/multifacet_v1/results/extra_v1/summary.csv) · [Kết quả hội nghị](results/conference_multifacet_v1/extra_v1/summary.csv)
+
 Dự án nghiên cứu ảnh hưởng của **LLM trích xuất năm facet khoa học có dẫn chứng** tới chất lượng **tìm bài báo liên quan** và **khuyến nghị hội nghị từ nội dung manuscript**. Đầu vào chính là title và abstract; năm facet gồm `problem`, `task`, `method`, `dataset`, `contribution`.
 
 [Hướng dẫn chạy](docs/RUN_EXPERIMENTS.md) · [Chỉ mục dữ liệu](data/README.md) · [Tài liệu](docs/README.md) · [Demo](../demo/README.md)

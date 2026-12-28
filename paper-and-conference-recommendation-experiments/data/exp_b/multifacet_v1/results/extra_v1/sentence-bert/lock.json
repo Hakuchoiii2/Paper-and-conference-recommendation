@@ -1,0 +1,70 @@
+{
+  "score": {
+    "BO3": {
+      "weights": {
+        "problem": 0.2,
+        "task": 0.2,
+        "method": 0.0,
+        "dataset": 0.4,
+        "contribution": 0.2
+      },
+      "dev_ndcg@10": 0.5659832391555226
+    },
+    "BO4": {
+      "weights": {
+        "problem": 0.2,
+        "task": 0.2,
+        "method": 0.2,
+        "dataset": 0.4,
+        "contribution": 0.0
+      },
+      "alpha": 0.9,
+      "dev_ndcg@10": 0.7082345054744371
+    },
+    "BF4": {
+      "beta": 0.8,
+      "dev_facet_macro_ndcg@10": 0.5632047663990462
+    }
+  },
+  "rank": {
+    "BO3": {
+      "weights": {
+        "problem": 0.2,
+        "task": 0.1,
+        "method": 0.0,
+        "dataset": 0.6,
+        "contribution": 0.1
+      },
+      "dev_ndcg@10": 0.5662431896940888
+    },
+    "BO4": {
+      "weights": {
+        "problem": 0.2,
+        "task": 0.2,
+        "method": 0.2,
+        "dataset": 0.2,
+        "contribution": 0.2
+      },
+      "alpha": 1.0,
+      "dev_ndcg@10": 0.7014458090633312
+    },
+    "BF4": {
+      "beta": 0.9,
+      "dev_facet_macro_ndcg@10": 0.552903036456584
+    }
+  },
+  "k": 60,
+  "encoder": {
+    "model": "sentence-bert",
+    "checkpoint": "sentence-transformers/all-mpnet-base-v2@e8c3b32edf5434bc2275fc9bab85f82640a19130",
+    "embedding_dimension": 768,
+    "max_length": 384,
+    "normalized": true,
+    "pooling_modules": [
+      "Transformer",
+      "Pooling",
+      "Normalize"
+    ]
+  },
+  "load_or_encode_s": 0.18251860000054876
+}

@@ -1,0 +1,73 @@
+{
+  "score": {
+    "BO3": {
+      "weights": {
+        "problem": 0.2,
+        "task": 0.2,
+        "method": 0.0,
+        "dataset": 0.5,
+        "contribution": 0.1
+      },
+      "dev_ndcg@10": 0.5142026342212379
+    },
+    "BO4": {
+      "weights": {
+        "problem": 0.0,
+        "task": 0.1,
+        "method": 0.0,
+        "dataset": 0.0,
+        "contribution": 0.9
+      },
+      "alpha": 0.9,
+      "dev_ndcg@10": 0.6580633763135745
+    },
+    "BF4": {
+      "beta": 0.8,
+      "dev_facet_macro_ndcg@10": 0.5517313324012288
+    }
+  },
+  "rank": {
+    "BO3": {
+      "weights": {
+        "problem": 0.1,
+        "task": 0.2,
+        "method": 0.0,
+        "dataset": 0.6,
+        "contribution": 0.1
+      },
+      "dev_ndcg@10": 0.5213429099585695
+    },
+    "BO4": {
+      "weights": {
+        "problem": 0.5,
+        "task": 0.2,
+        "method": 0.0,
+        "dataset": 0.1,
+        "contribution": 0.2
+      },
+      "alpha": 0.9,
+      "dev_ndcg@10": 0.6453572330424111
+    },
+    "BF4": {
+      "beta": 1.0,
+      "dev_facet_macro_ndcg@10": 0.5416535972019147
+    }
+  },
+  "k": 60,
+  "encoder": {
+    "model": "sentence-bert",
+    "checkpoint": "BAAI/bge-base-en-v1.5@a5beb1e3e68b9ab74eb54cfd186867f64f240e1a",
+    "embedding_dimension": 768,
+    "max_length": 512,
+    "normalized": true,
+    "pooling_modules": [
+      "Transformer",
+      "Pooling",
+      "Normalize"
+    ],
+    "cache_key": "79c4e7edd1a8a598844a651af22cd7d69e0bd6f3eaa36a7a82db7bc510f7201d",
+    "cache_path": "data/exp_b/multifacet_v1/results/extra_v1/cache/sentence-bert/79c4e7edd1a8a598844a651af22cd7d69e0bd6f3eaa36a7a82db7bc510f7201d",
+    "cache_hit": false
+  },
+  "load_or_encode_s": 99.7926222999995
+}

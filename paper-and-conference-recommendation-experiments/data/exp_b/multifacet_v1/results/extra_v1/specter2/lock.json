@@ -1,0 +1,66 @@
+{
+  "score": {
+    "BO3": {
+      "weights": {
+        "problem": 0.3,
+        "task": 0.3,
+        "method": 0.0,
+        "dataset": 0.2,
+        "contribution": 0.2
+      },
+      "dev_ndcg@10": 0.5018714677607691
+    },
+    "BO4": {
+      "weights": {
+        "problem": 0.0,
+        "task": 0.4,
+        "method": 0.0,
+        "dataset": 0.3,
+        "contribution": 0.3
+      },
+      "alpha": 0.8,
+      "dev_ndcg@10": 0.5785287411381094
+    },
+    "BF4": {
+      "beta": 0.8,
+      "dev_facet_macro_ndcg@10": 0.4902444444739606
+    }
+  },
+  "rank": {
+    "BO3": {
+      "weights": {
+        "problem": 0.1,
+        "task": 0.4,
+        "method": 0.1,
+        "dataset": 0.3,
+        "contribution": 0.1
+      },
+      "dev_ndcg@10": 0.4994572190782348
+    },
+    "BO4": {
+      "weights": {
+        "problem": 0.5,
+        "task": 0.5,
+        "method": 0.0,
+        "dataset": 0.0,
+        "contribution": 0.0
+      },
+      "alpha": 0.8,
+      "dev_ndcg@10": 0.579100842980195
+    },
+    "BF4": {
+      "beta": 0.8,
+      "dev_facet_macro_ndcg@10": 0.481178165597308
+    }
+  },
+  "k": 60,
+  "encoder": {
+    "model": "specter2",
+    "checkpoint": "allenai/specter2_base+allenai/specter2",
+    "embedding_dimension": 768,
+    "max_length": 512,
+    "pooling": "CLS",
+    "normalized": true
+  },
+  "load_or_encode_s": 0.20243160000063654
+}
